@@ -15,7 +15,11 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 // Reuses AbstractIntegrationTest's shared Testcontainers Mongo/Neo4j and per-test cleanup, so an
 // E2E journey seeds its own fixtures (through the API or directly via mongoTemplate/neo4jClient)
 // and can assume an empty database at the start of every test method.
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+// Il rate limit su /signup e' per IP e tutte le journey girano da localhost: con la soglia di
+// produzione (5/ora) i test successivi al quinto signup verrebbero respinti con 429.
+@SpringBootTest(
+        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = "gamehub.signup.rate-limit.max-attempts=100000")
 public abstract class E2ETestSupport extends IntegrationTestSupport {
 
     @LocalServerPort protected int port;

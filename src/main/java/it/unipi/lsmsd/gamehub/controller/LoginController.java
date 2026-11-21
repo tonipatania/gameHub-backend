@@ -97,7 +97,21 @@ public class LoginController {
     }*/
     @PostMapping("/signup")
     public ResponseEntity<String> registration(
-            @Valid @RequestBody RegistrationDTO registrationDTO) {
+            @Valid @RequestBody RegistrationDTO registrationDTO, HttpServletRequest request) {
+        // per IP, ogni richiesta conta (anche quelle rifiutate): ogni signup valida crea utenti su
+        // due database e manda un'email, e le risorse del deploy sono limitate
+        String rateLimitKey = "signup:" + clientIp(request);
+        if (loginRateLimiter.isBlocked(rateLimitKey)) {
+            long retryAfterSeconds = loginRateLimiter.remainingBlockSeconds(rateLimitKey);
+            log.warn(
+                    "Registrazione rifiutata (rate limit attivo, riprova tra {}s)",
+                    retryAfterSeconds);
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                    .header("Retry-After", String.valueOf(retryAfterSeconds))
+                    .body("Troppe registrazioni da questa rete, riprova piu' tardi");
+        }
+        loginRateLimiter.recordSignup(rateLimitKey);
+
         // registro su mongo
         ResponseEntity<String> responseEntity = loginService.registrate(registrationDTO);
         if (responseEntity.getStatusCode() != HttpStatus.CREATED) {
@@ -170,7 +184,7 @@ public class LoginController {
                     .header("Retry-After", String.valueOf(retryAfterSeconds))
                     .body("Troppe richieste, riprova tra qualche minuto");
         }
-        loginRateLimiter.recordFailure(rateLimitKey);
+        loginRateLimiter.recordForgotPassword(rateLimitKey);
 
         loginService.requestPasswordReset(forgotPasswordDTO.getEmail());
         return ResponseEntity.ok(
