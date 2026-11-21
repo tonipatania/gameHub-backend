@@ -16,8 +16,10 @@ import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
 import org.modelmapper.ModelMapper;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
@@ -42,6 +44,17 @@ public class ReviewService implements IReviewService {
     public List<Review> retrieveByTitleOrderByLikeCountDesc(ReviewDTO reviewDTO, int limit) {
         Pageable pageable = PageRequest.of(0, limit);
         return reviewRepository.findByTitleOrderByLikeCountDesc(reviewDTO.getTitle(), pageable);
+    }
+
+    @Override
+    public Page<Review> getGameReviews(String title, int page, int size) {
+        // tetto alla dimensione pagina: e' un parametro del client
+        Pageable pageable =
+                PageRequest.of(
+                        Math.max(page, 0),
+                        Math.min(Math.max(size, 1), 50),
+                        Sort.by(Sort.Direction.DESC, "likeCount"));
+        return reviewRepository.findByTitleAndCommentNot(title, "", pageable);
     }
 
     // TENGO LOCALE

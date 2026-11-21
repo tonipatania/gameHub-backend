@@ -3,6 +3,7 @@ package it.unipi.lsmsd.gamehub.model;
 import java.time.Instant;
 import lombok.*;
 import org.springframework.data.annotation.Id;
+import org.springframework.data.mongodb.core.index.Indexed;
 import org.springframework.data.mongodb.core.mapping.Document;
 import org.springframework.data.mongodb.core.mapping.Field;
 
@@ -15,6 +16,8 @@ import org.springframework.data.mongodb.core.mapping.Field;
 public class Review {
     @Id private String id;
 
+    // le recensioni si leggono sempre per titolo del gioco (pagina gioco, refresh embedded)
+    @Indexed
     @Field("Title")
     private String title;
 

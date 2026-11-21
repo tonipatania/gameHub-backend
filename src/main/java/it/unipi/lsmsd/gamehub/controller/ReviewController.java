@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.domain.Page;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -85,6 +86,17 @@ public class ReviewController {
     public ResponseEntity<Object> createReply(
             @AuthenticationPrincipal String username, @RequestBody ReplyRequestDTO request) {
         return replyService.createReply(username, request);
+    }
+
+    // recensioni vere di un gioco, piu' votate per prime, paginate. Sostituisce l'elenco embedded
+    // in Game.reviews, che nel dump contiene una recensione segnaposto vuota per ogni gioco senza
+    // recensioni (82k giochi) e si ferma alle prime 20.
+    @GetMapping("/game")
+    public ResponseEntity<Page<Review>> getGameReviews(
+            @RequestParam String title,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "10") int size) {
+        return ResponseEntity.ok(review2Service.getGameReviews(title, page, size));
     }
 
     // una singola recensione: la pagina del gioco ne mostra solo le piu' votate, quindi chi arriva

@@ -6,6 +6,7 @@ import io.restassured.http.ContentType;
 import it.unipi.lsmsd.gamehub.DTO.RegistrationDTO;
 import it.unipi.lsmsd.gamehub.DTO.ReviewDTO;
 import it.unipi.lsmsd.gamehub.model.Game;
+import it.unipi.lsmsd.gamehub.model.Review;
 import it.unipi.lsmsd.gamehub.support.E2ETestSupport;
 import org.junit.jupiter.api.Test;
 
@@ -96,6 +97,61 @@ class ReviewJourneyE2EIT extends E2ETestSupport {
                 .body(equalTo("added like"));
 
         expectLikeCount(1);
+    }
+
+    private void seedReview(String title, String username, String comment, int likes) {
+        Review r = new Review();
+        r.setTitle(title);
+        r.setUsername(username);
+        r.setComment(comment);
+        r.setUserScore(7);
+        r.setLikeCount(likes);
+        mongoTemplate.save(r);
+    }
+
+    @Test
+    void gameReviews_ignoresEmptyPlaceholderAndReportsZeroTotal() {
+        seedGame();
+        // il dump contiene una recensione segnaposto vuota per i giochi senza recensioni
+        seedReview("BARRIER X", "", "", 0);
+
+        authenticatedAs("Kaistlin", "USER")
+                .queryParam("title", "BARRIER X")
+                .get("/review/game")
+                .then()
+                .statusCode(200)
+                .body("totalElements", equalTo(0))
+                .body("content.size()", equalTo(0));
+    }
+
+    @Test
+    void gameReviews_arePagedAndSortedByLikes() {
+        seedGame();
+        for (int i = 1; i <= 12; i++) {
+            seedReview("BARRIER X", "user" + i, "comment " + i, i);
+        }
+
+        authenticatedAs("Kaistlin", "USER")
+                .queryParam("title", "BARRIER X")
+                .queryParam("page", 0)
+                .queryParam("size", 10)
+                .get("/review/game")
+                .then()
+                .statusCode(200)
+                .body("totalElements", equalTo(12))
+                .body("totalPages", equalTo(2))
+                .body("content.size()", equalTo(10))
+                .body("content[0].likeCount", equalTo(12));
+
+        authenticatedAs("Kaistlin", "USER")
+                .queryParam("title", "BARRIER X")
+                .queryParam("page", 1)
+                .queryParam("size", 10)
+                .get("/review/game")
+                .then()
+                .statusCode(200)
+                .body("content.size()", equalTo(2))
+                .body("content[1].likeCount", equalTo(1));
     }
 
     @Test
