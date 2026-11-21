@@ -100,6 +100,51 @@ class LoginControllerTest {
     }
 
     @Test
+    void login_emailAsIdentifier_isAccepted() throws Exception {
+        when(loginService.authenticate(any(LoginDTO.class)))
+                .thenReturn(new AuthResponse(true, null, null, "Lunark", "jwt", null));
+
+        mockMvc.perform(
+                        post("/login")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(
+                                        objectMapper.writeValueAsString(
+                                                new LoginDTO("mario@test.it", "pwd"))))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void login_rateLimited_returnsTooManyRequestsWithoutCallingService() throws Exception {
+        when(loginRateLimiter.isBlocked(any())).thenReturn(true);
+        when(loginRateLimiter.remainingBlockSeconds(any())).thenReturn(42L);
+
+        mockMvc.perform(
+                        post("/login")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(
+                                        objectMapper.writeValueAsString(
+                                                new LoginDTO("Lunark", "pwd"))))
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().string("Retry-After", "42"));
+
+        verify(loginService, never()).authenticate(any(LoginDTO.class));
+    }
+
+    @Test
+    void signup_rateLimited_returnsTooManyRequestsWithoutCallingService() throws Exception {
+        when(loginRateLimiter.isBlocked(any())).thenReturn(true);
+        when(loginRateLimiter.remainingBlockSeconds(any())).thenReturn(10L);
+
+        mockMvc.perform(
+                        post("/signup")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(registrationDTO())))
+                .andExpect(status().isTooManyRequests());
+
+        verify(loginService, never()).registrate(any(RegistrationDTO.class));
+    }
+
+    @Test
     void login_blankUsername_returnsBadRequest() throws Exception {
         mockMvc.perform(
                         post("/login")
@@ -204,7 +249,7 @@ class LoginControllerTest {
                 .andExpect(status().isOk());
 
         verify(loginService).requestPasswordReset("mario@example.com");
-        verify(loginRateLimiter).recordFailure(any());
+        verify(loginRateLimiter).recordForgotPassword(any());
     }
 
     @Test

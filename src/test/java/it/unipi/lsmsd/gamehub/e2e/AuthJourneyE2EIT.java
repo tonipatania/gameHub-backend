@@ -1,6 +1,7 @@
 package it.unipi.lsmsd.gamehub.e2e;
 
 import static io.restassured.RestAssured.given;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.blankOrNullString;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.not;
@@ -11,11 +12,13 @@ import it.unipi.lsmsd.gamehub.DTO.LoginDTO;
 import it.unipi.lsmsd.gamehub.DTO.RegistrationDTO;
 import it.unipi.lsmsd.gamehub.DTO.ResetPasswordDTO;
 import it.unipi.lsmsd.gamehub.model.User;
+import it.unipi.lsmsd.gamehub.security.LoginRateLimiter;
 import it.unipi.lsmsd.gamehub.support.E2ETestSupport;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.mongodb.core.query.Criteria;
 import org.springframework.data.mongodb.core.query.Query;
 
@@ -23,6 +26,8 @@ import org.springframework.data.mongodb.core.query.Query;
 // client would - see backend-e2e-tests for how this differs from the controller-level
 // LoginControllerIT (which inspects Mongo/Neo4j state directly after a single call).
 class AuthJourneyE2EIT extends E2ETestSupport {
+
+    @Autowired private LoginRateLimiter loginRateLimiter;
 
     @Test
     void signupThenLogin_returnsWorkingTokenUsableOnAProtectedEndpoint() {
@@ -66,6 +71,88 @@ class AuthJourneyE2EIT extends E2ETestSupport {
                 .then()
                 .statusCode(200)
                 .body("username", equalTo("mariorossi"));
+    }
+
+    private String registerConfirmAndLogin(String identifier) {
+        anonymous()
+                .contentType(ContentType.JSON)
+                .body(
+                        new RegistrationDTO(
+                                "Mario", "Rossi", "mariorossi", "Passw0rd!", "mario@test.it"))
+                .post("/signup")
+                .then()
+                .statusCode(201);
+        User user =
+                mongoTemplate.findOne(
+                        Query.query(Criteria.where("username").is("mariorossi")), User.class);
+        anonymous()
+                .queryParam("token", user.getVerificationToken())
+                .get("/confirm-email")
+                .then()
+                .statusCode(200);
+        return anonymous()
+                .contentType(ContentType.JSON)
+                .body(new LoginDTO(identifier, "Passw0rd!"))
+                .post("/login")
+                .then()
+                .statusCode(200)
+                .body("username", equalTo("mariorossi"))
+                .extract()
+                .path("token");
+    }
+
+    @Test
+    void login_withEmailInsteadOfUsername_succeeds() {
+        assertThat(registerConfirmAndLogin("mario@test.it")).isNotBlank();
+    }
+
+    @Test
+    void logout_revokesTokenSoItIsRejectedAfterwards() {
+        String token = registerConfirmAndLogin("mariorossi");
+
+        given().header("Authorization", "Bearer " + token)
+                .queryParam("username", "mariorossi")
+                .get("/user/getUser")
+                .then()
+                .statusCode(200);
+
+        given().header("Authorization", "Bearer " + token).post("/logout").then().statusCode(204);
+
+        // lo stesso token, ancora firmato e non scaduto, ora deve essere respinto
+        given().header("Authorization", "Bearer " + token)
+                .queryParam("username", "mariorossi")
+                .get("/user/getUser")
+                .then()
+                .statusCode(401);
+    }
+
+    @Test
+    void login_tooManyWrongPasswords_isBlockedOnlyAfterTheGenerousThreshold() {
+        registerConfirmAndLogin("mariorossi");
+        // IP finto e fisso (l'ultimo hop di X-Forwarded-For e' quello fidato): chiave del rate
+        // limiter deterministica, ripulita a fine test per non bloccare gli altri
+        String ip = "10.9.9.9";
+        String key = ip + ":mariorossi";
+        try {
+            // fino alla soglia (10) un utente che sbaglia password non viene mai bloccato
+            for (int i = 0; i < 10; i++) {
+                given().header("X-Forwarded-For", ip)
+                        .contentType(ContentType.JSON)
+                        .body(new LoginDTO("mariorossi", "Wrong" + i))
+                        .post("/login")
+                        .then()
+                        .statusCode(401);
+            }
+            // dopo, anche la password giusta viene respinta finche' dura il blocco
+            given().header("X-Forwarded-For", ip)
+                    .contentType(ContentType.JSON)
+                    .body(new LoginDTO("mariorossi", "Passw0rd!"))
+                    .post("/login")
+                    .then()
+                    .statusCode(429);
+        } finally {
+            loginRateLimiter.recordSuccess(key);
+        }
     }
 
     @Test
