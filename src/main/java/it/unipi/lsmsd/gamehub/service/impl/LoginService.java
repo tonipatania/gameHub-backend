@@ -51,7 +51,7 @@ public class LoginService implements ILoginService {
         String username = loginDTO.getUsername();
         String password = loginDTO.getPassword();
         try {
-            User u = loginRepository.findByUsername(username);
+            User u = findByIdentifier(username);
             if (u == null || !matchesPassword(u, password)) {
                 return new AuthResponse(
                         false, "Credenziali non valide", "INVALID_CREDENTIALS", null);
@@ -74,6 +74,22 @@ public class LoginService implements ILoginService {
             log.error("Errore durante il recupero dell'utente da MongoDB", e);
             return new AuthResponse(false, "Errore durante l'autenticazione", "AUTH_ERROR", null);
         }
+    }
+
+    // un identificativo con '@' e' un'email (lo username non puo' contenerla, vedi
+    // RegistrationDTO), altrimenti e' uno username. Le email vengono salvate come inserite in
+    // registrazione: si prova prima il valore esatto, poi minuscolo, cosi' "Mario@Gmail.com"
+    // funziona anche se l'utente la digita in modo diverso.
+    private User findByIdentifier(String identifier) {
+        String id = identifier.trim();
+        if (!id.contains("@")) {
+            return loginRepository.findByUsername(id);
+        }
+        User u = loginRepository.findByEmail(id);
+        if (u == null && !id.equals(id.toLowerCase())) {
+            u = loginRepository.findByEmail(id.toLowerCase());
+        }
+        return u;
     }
 
     @Override

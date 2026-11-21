@@ -88,6 +88,32 @@ class LoginServiceTest {
     }
 
     @Test
+    void authenticate_emailIdentifier_looksUpByEmailAndLogsIn() {
+        User user = bcryptUser();
+        when(loginRepository.findByEmail("mario@test.it")).thenReturn(user);
+        when(passwordEncoder.matches("pwd", user.getPassword())).thenReturn(true);
+        when(jwtService.generateToken("Lunark", "USER")).thenReturn("jwt");
+
+        AuthResponse response = loginService.authenticate(new LoginDTO("mario@test.it", "pwd"));
+
+        assertThat(response.isSuccess()).isTrue();
+        assertThat(response.getUsername()).isEqualTo("Lunark");
+        verify(loginRepository, never()).findByUsername(any());
+    }
+
+    @Test
+    void authenticate_emailTypedWithUppercase_fallsBackToLowercase() {
+        User user = bcryptUser();
+        when(loginRepository.findByEmail("Mario@Test.it")).thenReturn(null);
+        when(loginRepository.findByEmail("mario@test.it")).thenReturn(user);
+        when(passwordEncoder.matches("pwd", user.getPassword())).thenReturn(true);
+        when(jwtService.generateToken("Lunark", "USER")).thenReturn("jwt");
+
+        assertThat(loginService.authenticate(new LoginDTO("Mario@Test.it", "pwd")).isSuccess())
+                .isTrue();
+    }
+
+    @Test
     void authenticate_bcryptPasswordMismatch_returnsUnsuccessfulResponse() {
         User user = bcryptUser();
         when(loginRepository.findByUsername("Lunark")).thenReturn(user);
