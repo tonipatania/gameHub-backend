@@ -27,9 +27,19 @@ public class TokenBlacklistService {
             // il token e' gia' scaduto o mai scaduto: non c'e' nulla da revocare
             return;
         }
-        redisTemplate
-                .opsForValue()
-                .set(KEY_PREFIX + jti, Boolean.TRUE, remainingValidityMs, TimeUnit.MILLISECONDS);
+        try {
+            redisTemplate
+                    .opsForValue()
+                    .set(
+                            KEY_PREFIX + jti,
+                            Boolean.TRUE,
+                            remainingValidityMs,
+                            TimeUnit.MILLISECONDS);
+        } catch (Exception e) {
+            // Stesso fail-open di isRevoked(): un problema di infrastruttura separato non deve
+            // far fallire il logout, che lato Mongo/JWT e' comunque gia' completo.
+            log.error("Impossibile registrare la revoca del token JWT su Redis", e);
+        }
     }
 
     public boolean isRevoked(String jti) {
