@@ -35,4 +35,17 @@ public interface IReviewReplyService {
     // solo l'autore (403), entro EDIT_WINDOW dalla creazione (403), mai su una cancellata (409).
     // 200 con la risposta aggiornata; 400 testo non valido, 404 inesistente
     ResponseEntity<Object> editReply(String replyId, String username, String comment);
+
+    // like a una risposta altrui: 200 con la risposta aggiornata (anche se il like c'era gia',
+    // senza
+    // contarlo due volte), 403 sulla propria, 404 inesistente, 409 cancellata. Scrive prima il
+    // grafo e poi il contatore su Mongo; se il secondo passo fallisce annulla il primo
+    ResponseEntity<Object> likeReply(String replyId, String username);
+
+    // toglie il like (200 con la risposta, anche se non c'era); permesso anche su una cancellata
+    // perche' il contatore resti ripulibile
+    ResponseEntity<Object> unlikeReply(String replyId, String username);
+
+    // id delle risposte a cui l'utente ha messo like, per marcare i cuori lato client
+    List<String> getLikedReplyIds(String username);
 }

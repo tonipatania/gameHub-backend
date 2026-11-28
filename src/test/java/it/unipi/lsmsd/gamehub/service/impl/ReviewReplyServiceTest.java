@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -13,6 +14,7 @@ import it.unipi.lsmsd.gamehub.model.Review;
 import it.unipi.lsmsd.gamehub.model.ReviewReply;
 import it.unipi.lsmsd.gamehub.repository.ReviewReplyRepository;
 import it.unipi.lsmsd.gamehub.repository.ReviewRepository;
+import it.unipi.lsmsd.gamehub.repository.UserNeo4jRepository;
 import it.unipi.lsmsd.gamehub.service.INotificationService;
 import java.time.Duration;
 import java.time.Instant;
@@ -24,7 +26,10 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.UpdateDefinition;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
@@ -35,6 +40,7 @@ class ReviewReplyServiceTest {
     @Mock private ReviewRepository reviewRepository;
     @Mock private MongoTemplate mongoTemplate;
     @Mock private INotificationService notificationService;
+    @Mock private UserNeo4jRepository userNeo4jRepository;
 
     @InjectMocks private ReviewReplyService replyService;
 
@@ -451,5 +457,214 @@ class ReviewReplyServiceTest {
                         any(org.springframework.data.mongodb.core.aggregation.Aggregation.class),
                         anyString(),
                         any(Class.class));
+    }
+
+    // --- like alle risposte ----------------------------------------------------------------
+
+    private ReviewReply likedOnce(ReviewReply reply) {
+        reply.setLikeCount(1);
+        return reply;
+    }
+
+    private void incrementReturns(ReviewReply updated) {
+        when(mongoTemplate.findAndModify(
+                        any(Query.class),
+                        any(UpdateDefinition.class),
+                        any(FindAndModifyOptions.class),
+                        eq(ReviewReply.class)))
+                .thenReturn(updated);
+    }
+
+    @Test
+    void likeReply_someoneElsesReply_addsTheEdgeBumpsTheCounterAndNotifiesTheAuthor() {
+        ReviewReply reply = levelOneReplyBy("Lunark");
+        when(replyRepository.findById("p1")).thenReturn(Optional.of(reply));
+        when(userNeo4jRepository.addLikeToReply("Mario", "p1")).thenReturn(false);
+        incrementReturns(likedOnce(reply));
+        Review review = reviewBy("Kaistlin");
+        when(reviewRepository.findById("r1")).thenReturn(Optional.of(review));
+
+        ResponseEntity<Object> response = replyService.likeReply("p1", "Mario");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(((ReviewReply) response.getBody()).getLikeCount()).isEqualTo(1);
+        verify(notificationService).notifyReplyLike("Mario", review, reply);
+    }
+
+    @Test
+    void likeReply_ownReply_isForbiddenAndNothingIsWritten() {
+        when(replyRepository.findById("p1")).thenReturn(Optional.of(levelOneReplyBy("Lunark")));
+
+        ResponseEntity<Object> response = replyService.likeReply("p1", "Lunark");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        verify(userNeo4jRepository, never()).addLikeToReply(anyString(), anyString());
+        verify(mongoTemplate, never())
+                .findAndModify(any(), any(UpdateDefinition.class), any(), eq(ReviewReply.class));
+        verify(notificationService, never()).notifyReplyLike(any(), any(), any());
+    }
+
+    @Test
+    void likeReply_unknownReply_returnsNotFound() {
+        when(replyRepository.findById("p1")).thenReturn(Optional.empty());
+
+        assertThat(replyService.likeReply("p1", "Mario").getStatusCode())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+        verify(userNeo4jRepository, never()).addLikeToReply(anyString(), anyString());
+    }
+
+    @Test
+    void likeReply_deletedReply_returnsConflictAndNothingIsWritten() {
+        ReviewReply deleted = levelOneReplyBy("Lunark");
+        deleted.setDeleted(true);
+        when(replyRepository.findById("p1")).thenReturn(Optional.of(deleted));
+
+        assertThat(replyService.likeReply("p1", "Mario").getStatusCode())
+                .isEqualTo(HttpStatus.CONFLICT);
+        verify(userNeo4jRepository, never()).addLikeToReply(anyString(), anyString());
+    }
+
+    @Test
+    void likeReply_alreadyLiked_isIdempotentAndDoesNotCountOrNotifyTwice() {
+        ReviewReply reply = likedOnce(levelOneReplyBy("Lunark"));
+        when(replyRepository.findById("p1")).thenReturn(Optional.of(reply));
+        when(userNeo4jRepository.addLikeToReply("Mario", "p1")).thenReturn(true);
+
+        ResponseEntity<Object> response = replyService.likeReply("p1", "Mario");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(((ReviewReply) response.getBody()).getLikeCount()).isEqualTo(1);
+        verify(mongoTemplate, never())
+                .findAndModify(any(), any(UpdateDefinition.class), any(), eq(ReviewReply.class));
+        verify(notificationService, never()).notifyReplyLike(any(), any(), any());
+    }
+
+    @Test
+    void likeReply_likerMissingInTheGraph_returnsServerErrorAndMongoIsUntouched() {
+        when(replyRepository.findById("p1")).thenReturn(Optional.of(levelOneReplyBy("Lunark")));
+        when(userNeo4jRepository.addLikeToReply("Mario", "p1")).thenReturn(null);
+
+        assertThat(replyService.likeReply("p1", "Mario").getStatusCode())
+                .isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+        verify(mongoTemplate, never())
+                .findAndModify(any(), any(UpdateDefinition.class), any(), eq(ReviewReply.class));
+    }
+
+    @Test
+    void likeReply_neo4jThrows_returnsServerErrorAndMongoIsUntouched() {
+        when(replyRepository.findById("p1")).thenReturn(Optional.of(levelOneReplyBy("Lunark")));
+        when(userNeo4jRepository.addLikeToReply("Mario", "p1"))
+                .thenThrow(new RuntimeException("neo4j down"));
+
+        assertThat(replyService.likeReply("p1", "Mario").getStatusCode())
+                .isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+        verify(mongoTemplate, never())
+                .findAndModify(any(), any(UpdateDefinition.class), any(), eq(ReviewReply.class));
+        verify(userNeo4jRepository, never()).removeLikeFromReply(anyString(), anyString());
+    }
+
+    @Test
+    void likeReply_mongoFailsAfterTheEdge_removesTheEdgeAgain() {
+        when(replyRepository.findById("p1")).thenReturn(Optional.of(levelOneReplyBy("Lunark")));
+        when(userNeo4jRepository.addLikeToReply("Mario", "p1")).thenReturn(false);
+        when(mongoTemplate.findAndModify(
+                        any(Query.class),
+                        any(UpdateDefinition.class),
+                        any(FindAndModifyOptions.class),
+                        eq(ReviewReply.class)))
+                .thenThrow(new RuntimeException("mongo down"));
+
+        ResponseEntity<Object> response = replyService.likeReply("p1", "Mario");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+        // write-then-rollback: nessun like "fantasma" nel grafo senza il contatore su Mongo
+        verify(userNeo4jRepository).removeLikeFromReply("Mario", "p1");
+        verify(notificationService, never()).notifyReplyLike(any(), any(), any());
+    }
+
+    @Test
+    void likeReply_replyVanishesBeforeTheCounterUpdate_removesTheEdgeAndReturnsNotFound() {
+        when(replyRepository.findById("p1")).thenReturn(Optional.of(levelOneReplyBy("Lunark")));
+        when(userNeo4jRepository.addLikeToReply("Mario", "p1")).thenReturn(false);
+        incrementReturns(null);
+
+        assertThat(replyService.likeReply("p1", "Mario").getStatusCode())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+        verify(userNeo4jRepository).removeLikeFromReply("Mario", "p1");
+    }
+
+    @Test
+    void unlikeReply_whenLiked_removesTheEdgeDecrementsAndDropsTheNotification() {
+        ReviewReply reply = likedOnce(levelOneReplyBy("Lunark"));
+        when(replyRepository.findById("p1")).thenReturn(Optional.of(reply));
+        when(userNeo4jRepository.removeLikeFromReply("Mario", "p1")).thenReturn(1L);
+        reply.setLikeCount(0);
+        incrementReturns(reply);
+
+        ResponseEntity<Object> response = replyService.unlikeReply("p1", "Mario");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(((ReviewReply) response.getBody()).getLikeCount()).isZero();
+        verify(notificationService).removeReplyLike("Mario", "p1");
+    }
+
+    @Test
+    void unlikeReply_whenNotLiked_changesNothing() {
+        when(replyRepository.findById("p1")).thenReturn(Optional.of(levelOneReplyBy("Lunark")));
+        when(userNeo4jRepository.removeLikeFromReply("Mario", "p1")).thenReturn(0L);
+
+        ResponseEntity<Object> response = replyService.unlikeReply("p1", "Mario");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        verify(mongoTemplate, never())
+                .findAndModify(any(), any(UpdateDefinition.class), any(), eq(ReviewReply.class));
+        verify(notificationService, never()).removeReplyLike(anyString(), anyString());
+    }
+
+    @Test
+    void unlikeReply_onADeletedReply_isStillAllowedSoTheCounterCanBeCleaned() {
+        ReviewReply deleted = likedOnce(levelOneReplyBy("Lunark"));
+        deleted.setDeleted(true);
+        when(replyRepository.findById("p1")).thenReturn(Optional.of(deleted));
+        when(userNeo4jRepository.removeLikeFromReply("Mario", "p1")).thenReturn(1L);
+        incrementReturns(deleted);
+
+        assertThat(replyService.unlikeReply("p1", "Mario").getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+    }
+
+    @Test
+    void unlikeReply_unknownReply_returnsNotFound() {
+        when(replyRepository.findById("p1")).thenReturn(Optional.empty());
+
+        assertThat(replyService.unlikeReply("p1", "Mario").getStatusCode())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+        verify(userNeo4jRepository, never()).removeLikeFromReply(anyString(), anyString());
+    }
+
+    @Test
+    void unlikeReply_mongoFailsAfterTheEdgeIsGone_putsTheEdgeBack() {
+        when(replyRepository.findById("p1")).thenReturn(Optional.of(levelOneReplyBy("Lunark")));
+        when(userNeo4jRepository.removeLikeFromReply("Mario", "p1")).thenReturn(1L);
+        when(mongoTemplate.findAndModify(
+                        any(Query.class),
+                        any(UpdateDefinition.class),
+                        any(FindAndModifyOptions.class),
+                        eq(ReviewReply.class)))
+                .thenThrow(new RuntimeException("mongo down"));
+
+        assertThat(replyService.unlikeReply("p1", "Mario").getStatusCode())
+                .isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+        verify(userNeo4jRepository).addLikeToReply("Mario", "p1");
+        verify(notificationService, never()).removeReplyLike(anyString(), anyString());
+    }
+
+    @Test
+    void getLikedReplyIds_returnsTheIdsFromTheGraphAndEmptyOnFailure() {
+        when(userNeo4jRepository.findLikedReplyIds("Mario")).thenReturn(List.of("p1", "p2"));
+        assertThat(replyService.getLikedReplyIds("Mario")).containsExactly("p1", "p2");
+
+        doThrow(new RuntimeException("boom")).when(userNeo4jRepository).findLikedReplyIds("Luigi");
+        assertThat(replyService.getLikedReplyIds("Luigi")).isEmpty();
     }
 }

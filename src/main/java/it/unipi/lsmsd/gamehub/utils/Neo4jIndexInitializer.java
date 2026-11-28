@@ -27,7 +27,8 @@ public class Neo4jIndexInitializer implements ApplicationRunner {
                     "CREATE INDEX user_neo4j_id IF NOT EXISTS FOR (u:UserNeo4j) ON (u.id)",
                     "CREATE INDEX game_neo4j_name IF NOT EXISTS FOR (g:GameNeo4j) ON (g.name)",
                     "CREATE INDEX game_neo4j_id IF NOT EXISTS FOR (g:GameNeo4j) ON (g.id)",
-                    "CREATE INDEX review_neo4j_id IF NOT EXISTS FOR (r:ReviewNeo4j) ON (r.id)");
+                    "CREATE INDEX review_neo4j_id IF NOT EXISTS FOR (r:ReviewNeo4j) ON (r.id)",
+                    "CREATE INDEX reply_neo4j_id IF NOT EXISTS FOR (r:ReplyNeo4j) ON (r.id)");
 
     private final Neo4jClient neo4jClient;
 

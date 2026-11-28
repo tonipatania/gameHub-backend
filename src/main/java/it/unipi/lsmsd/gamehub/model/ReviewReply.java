@@ -56,6 +56,13 @@ public class ReviewReply {
     @Field("editedAt")
     private Instant editedAt;
 
+    // contatore dei like; chi ha messo like vive nel grafo (UserNeo4j -[:LIKE]-> ReplyNeo4j),
+    // come per le recensioni. Il nodo ReplyNeo4j nasce al primo like (MERGE), non alla creazione
+    // della risposta: cosi' non c'e' una seconda scrittura su Neo4j per ogni risposta e quelle
+    // vecchie funzionano senza backfill.
+    @Field("likeCount")
+    private int likeCount;
+
     public ReviewReply(
             String id,
             String reviewId,
@@ -73,7 +80,8 @@ public class ReviewReply {
                 parentReplyId,
                 replyToUsername,
                 false,
-                null);
+                null,
+                0);
     }
 
     public ReviewReply(

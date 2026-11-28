@@ -51,12 +51,12 @@ public class Notification {
     @Field("reviewId")
     private String reviewId;
 
-    // valorizzato solo per REPLY_REVIEW: serve a togliere la notifica se la risposta viene
+    // valorizzato per REPLY_REVIEW e LIKE_REPLY: serve a togliere la notifica se la risposta viene
     // cancellata
     @Field("replyId")
     private String replyId;
 
-    // anteprima della recensione (LIKE_REVIEW) o della risposta (REPLY_REVIEW)
+    // anteprima della recensione (LIKE_REVIEW) o della risposta (REPLY_REVIEW, LIKE_REPLY)
     @Field("excerpt")
     private String excerpt;
 

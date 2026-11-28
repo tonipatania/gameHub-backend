@@ -135,6 +135,26 @@ public class ReviewController {
         return ResponseEntity.ok(replyService.countReplies(ids));
     }
 
+    // id delle risposte a cui l'utente del token ha messo like: serve a marcare i cuori
+    @GetMapping("/replies/liked")
+    public ResponseEntity<List<String>> getLikedReplyIds(@AuthenticationPrincipal String username) {
+        return ResponseEntity.ok(replyService.getLikedReplyIds(username));
+    }
+
+    // like a una risposta altrui (403 sulla propria, 409 se cancellata); risponde con la risposta
+    // aggiornata, cosi' il client ha subito il likeCount nuovo
+    @PostMapping("/reply/{replyId}/like")
+    public ResponseEntity<Object> likeReply(
+            @AuthenticationPrincipal String username, @PathVariable String replyId) {
+        return replyService.likeReply(replyId, username);
+    }
+
+    @DeleteMapping("/reply/{replyId}/like")
+    public ResponseEntity<Object> unlikeReply(
+            @AuthenticationPrincipal String username, @PathVariable String replyId) {
+        return replyService.unlikeReply(replyId, username);
+    }
+
     // modifica del testo di una propria risposta, entro 15 minuti e mai se cancellata
     @PutMapping("/reply/{replyId}")
     public ResponseEntity<Object> editReply(

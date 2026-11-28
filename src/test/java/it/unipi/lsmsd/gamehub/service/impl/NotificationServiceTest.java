@@ -155,6 +155,40 @@ class NotificationServiceTest {
     }
 
     @Test
+    void notifyReplyLike_goesToTheReplyAuthorWithTheReplyIdAndExcerpt() {
+        ReviewReply reply = new ReviewReply("p1", "r1", "Lunark", "Concordo!", Instant.now());
+        Review review = review("Kaistlin", "Bellissimo");
+        review.setTitle("Hades");
+
+        notificationService.notifyReplyLike("Mario", review, reply);
+
+        Notification n = saved();
+        assertThat(n.getRecipient()).isEqualTo("Lunark");
+        assertThat(n.getActor()).isEqualTo("Mario");
+        assertThat(n.getType()).isEqualTo(NotificationType.LIKE_REPLY);
+        assertThat(n.getReplyId()).isEqualTo("p1");
+        assertThat(n.getGameName()).isEqualTo("Hades");
+        assertThat(n.getExcerpt()).isEqualTo("Concordo!");
+    }
+
+    @Test
+    void notifyReplyLike_onOwnReply_isNotSaved() {
+        ReviewReply reply = new ReviewReply("p1", "r1", "Lunark", "Mio", Instant.now());
+
+        notificationService.notifyReplyLike("Lunark", review("Kaistlin", "x"), reply);
+
+        verify(notificationRepository, never()).save(any(Notification.class));
+    }
+
+    @Test
+    void removeReplyLike_deletesOnlyThatActorsLikeNotificationOfThatReply() {
+        notificationService.removeReplyLike("Mario", "p1");
+
+        verify(notificationRepository)
+                .deleteByTypeAndActorAndReplyId(NotificationType.LIKE_REPLY, "Mario", "p1");
+    }
+
+    @Test
     void updateReplyExcerpt_rewritesTheExcerptOfTheNotificationsOfThatReply() {
         notificationService.updateReplyExcerpt("p1", "  Testo corretto  ");
 

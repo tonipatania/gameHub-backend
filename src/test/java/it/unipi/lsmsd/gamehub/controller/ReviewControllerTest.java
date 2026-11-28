@@ -371,6 +371,50 @@ class ReviewControllerTest {
     }
 
     @Test
+    void likeReply_usesTheTokenUsername() throws Exception {
+        ReviewReply liked = new ReviewReply("p1", "r1", "Lunark", "Ciao", Instant.now());
+        liked.setLikeCount(1);
+        when(replyService.likeReply("p1", "Mario"))
+                .thenReturn(new ResponseEntity<>(liked, HttpStatus.OK));
+
+        mockMvc.perform(post("/review/reply/p1/like").with(asUser("Mario")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.likeCount").value(1));
+    }
+
+    @Test
+    void likeReply_ownReply_propagatesForbidden() throws Exception {
+        when(replyService.likeReply("p1", "Lunark"))
+                .thenReturn(new ResponseEntity<>("cannot like own reply", HttpStatus.FORBIDDEN));
+
+        mockMvc.perform(post("/review/reply/p1/like").with(asUser("Lunark")))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void unlikeReply_usesTheTokenUsername() throws Exception {
+        when(replyService.unlikeReply("p1", "Mario"))
+                .thenReturn(
+                        new ResponseEntity<>(
+                                new ReviewReply("p1", "r1", "Lunark", "Ciao", Instant.now()),
+                                HttpStatus.OK));
+
+        mockMvc.perform(delete("/review/reply/p1/like").with(asUser("Mario")))
+                .andExpect(status().isOk());
+
+        verify(replyService).unlikeReply("p1", "Mario");
+    }
+
+    @Test
+    void getLikedReplyIds_returnsTheIdsLikedByTheTokenUser() throws Exception {
+        when(replyService.getLikedReplyIds("Mario")).thenReturn(List.of("p1", "p2"));
+
+        mockMvc.perform(get("/review/replies/liked").with(asUser("Mario")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[1]").value("p2"));
+    }
+
+    @Test
     void deleteReply_usesTheTokenUsername() throws Exception {
         when(replyService.deleteReply("p1", "Lunark"))
                 .thenReturn(new ResponseEntity<>("reply deleted", HttpStatus.OK));

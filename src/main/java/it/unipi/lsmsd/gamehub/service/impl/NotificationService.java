@@ -66,6 +66,19 @@ public class NotificationService implements INotificationService {
                 reply.getComment());
     }
 
+    @Override
+    public void notifyReplyLike(String actor, Review review, ReviewReply reply) {
+        save(
+                "notifyReplyLike",
+                NotificationType.LIKE_REPLY,
+                actor,
+                reply.getUsername(),
+                review.getTitle(),
+                review.getId(),
+                reply.getId(),
+                reply.getComment());
+    }
+
     private void save(
             String operation,
             NotificationType type,
@@ -124,6 +137,16 @@ public class NotificationService implements INotificationService {
                     NotificationType.LIKE_REVIEW, actor, reviewId);
         } catch (Exception e) {
             log.error("Errore in removeLike", e);
+        }
+    }
+
+    @Override
+    public void removeReplyLike(String actor, String replyId) {
+        try {
+            notificationRepository.deleteByTypeAndActorAndReplyId(
+                    NotificationType.LIKE_REPLY, actor, replyId);
+        } catch (Exception e) {
+            log.error("Errore in removeReplyLike", e);
         }
     }
 

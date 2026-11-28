@@ -161,6 +161,25 @@ public interface UserNeo4jRepository extends Neo4jRepository<UserNeo4j, String> 
     List<String> findFollowedAmong(
             @Param("username") String username, @Param("candidates") List<String> candidates);
 
+    // like a una risposta: il nodo ReplyNeo4j si crea qui, al primo like (MERGE). Non crea nulla se
+    // l'utente non esiste nel grafo (nessuna riga -> null). Torna se il like c'era gia'.
+    @Query(
+            "MATCH (u:UserNeo4j {username:$username}) WITH u LIMIT 1 "
+                    + "MERGE (g:ReplyNeo4j {id: $id}) WITH u, g "
+                    + "OPTIONAL MATCH (u)-[r:LIKE]->(g) WITH u, g, r MERGE (u)-[:LIKE]->(g) "
+                    + "RETURN r IS NOT NULL AS relationshipExists")
+    Boolean addLikeToReply(@Param("username") String username, @Param("id") String id);
+
+    // toglie il like e dice quanti ne ha tolti (0 se non c'era)
+    @Query(
+            "MATCH (user:UserNeo4j{username:$username})-[like:LIKE]->(reply:ReplyNeo4j{id: $id}) DELETE like RETURN count(like) AS removed")
+    Long removeLikeFromReply(@Param("username") String username, @Param("id") String id);
+
+    // stesso LIMIT di findLikedReviewIds: serve solo a marcare i cuori gia' messi lato client
+    @Query(
+            "MATCH (user:UserNeo4j{username:$username})-[:LIKE]->(reply:ReplyNeo4j) RETURN reply.id LIMIT 5000")
+    List<String> findLikedReplyIds(@Param("username") String username);
+
     // DA MODIFICARE NEL MAIN->AGGIUNGE LIKE AD UNA REVIEW
     @Query(
             "MATCH (u:UserNeo4j {username:$username}), (g:ReviewNeo4j {id: $id}) "

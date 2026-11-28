@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import it.unipi.lsmsd.gamehub.DTO.ReplyRequestDTO;
 import it.unipi.lsmsd.gamehub.model.Notification;
+import it.unipi.lsmsd.gamehub.model.NotificationType;
 import it.unipi.lsmsd.gamehub.model.Review;
 import it.unipi.lsmsd.gamehub.model.ReviewReply;
 import it.unipi.lsmsd.gamehub.service.IReviewReplyService;
@@ -169,5 +170,85 @@ class ReviewReplyServiceIT extends IntegrationTestSupport {
                 .isEqualTo("Corretto");
         assertThat(replyService.editReply(top.getId(), "Kaistlin", "Mio").getStatusCode())
                 .isEqualTo(HttpStatus.FORBIDDEN);
+    }
+
+    private void graphUser(String username) {
+        neo4jClient.query("CREATE (:UserNeo4j {username: $u})").bind(username).to("u").run();
+    }
+
+    private long likeEdges(String replyId) {
+        return neo4jClient
+                .query("MATCH (:UserNeo4j)-[l:LIKE]->(:ReplyNeo4j {id: $id}) RETURN count(l)")
+                .bind(replyId)
+                .to("id")
+                .fetchAs(Long.class)
+                .one()
+                .orElse(0L);
+    }
+
+    private List<Notification> likeNotifications() {
+        return mongoTemplate.findAll(Notification.class).stream()
+                .filter(n -> n.getType() == NotificationType.LIKE_REPLY)
+                .toList();
+    }
+
+    @Test
+    void like_addsOneEdgeCountsOnceAndNotifiesTheAuthor_andUnlikeUndoesAll() throws Exception {
+        graphUser("Mario");
+        ReviewReply top = reply("Lunark", null);
+
+        ReviewReply liked = (ReviewReply) replyService.likeReply(top.getId(), "Mario").getBody();
+        assertThat(liked.getLikeCount()).isEqualTo(1);
+        assertThat(likeEdges(top.getId())).isEqualTo(1);
+        assertThat(likeNotifications())
+                .extracting(Notification::getRecipient)
+                .containsExactly("Lunark");
+
+        // secondo like dello stesso utente: nessun effetto
+        ReviewReply again = (ReviewReply) replyService.likeReply(top.getId(), "Mario").getBody();
+        assertThat(again.getLikeCount()).isEqualTo(1);
+        assertThat(likeEdges(top.getId())).isEqualTo(1);
+        assertThat(likeNotifications()).hasSize(1);
+        assertThat(replyService.getLikedReplyIds("Mario")).containsExactly(top.getId());
+
+        ReviewReply unliked =
+                (ReviewReply) replyService.unlikeReply(top.getId(), "Mario").getBody();
+        assertThat(unliked.getLikeCount()).isZero();
+        assertThat(likeEdges(top.getId())).isZero();
+        assertThat(likeNotifications()).isEmpty();
+        assertThat(replyService.getLikedReplyIds("Mario")).isEmpty();
+
+        // like -> unlike -> like non accumula notifiche duplicate
+        replyService.likeReply(top.getId(), "Mario");
+        assertThat(likeNotifications()).hasSize(1);
+        assertThat(mongoTemplate.findById(top.getId(), ReviewReply.class).getLikeCount())
+                .isEqualTo(1);
+    }
+
+    @Test
+    void like_ownReplyOrDeletedReply_isRefusedAndLeavesNoTrace() throws Exception {
+        graphUser("Lunark");
+        graphUser("Mario");
+        ReviewReply top = reply("Lunark", null);
+
+        assertThat(replyService.likeReply(top.getId(), "Lunark").getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+
+        replyService.deleteReply(top.getId(), "Lunark");
+        assertThat(replyService.likeReply(top.getId(), "Mario").getStatusCode())
+                .isEqualTo(HttpStatus.CONFLICT);
+
+        assertThat(likeEdges(top.getId())).isZero();
+        assertThat(mongoTemplate.findById(top.getId(), ReviewReply.class).getLikeCount()).isZero();
+    }
+
+    @Test
+    void like_userMissingFromTheGraph_failsWithoutTouchingTheCounter() throws Exception {
+        ReviewReply top = reply("Lunark", null);
+
+        assertThat(replyService.likeReply(top.getId(), "Fantasma").getStatusCode())
+                .isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+
+        assertThat(mongoTemplate.findById(top.getId(), ReviewReply.class).getLikeCount()).isZero();
     }
 }

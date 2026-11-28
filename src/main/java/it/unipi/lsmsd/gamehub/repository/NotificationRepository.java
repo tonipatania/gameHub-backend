@@ -20,6 +20,8 @@ public interface NotificationRepository extends MongoRepository<Notification, St
 
     void deleteByTypeAndActorAndReviewId(NotificationType type, String actor, String reviewId);
 
+    void deleteByTypeAndActorAndReplyId(NotificationType type, String actor, String replyId);
+
     void deleteByReplyId(String replyId);
 
     void deleteByReviewId(String reviewId);

@@ -16,9 +16,14 @@ public interface INotificationService {
 
     void notifyReply(String actor, Review review, ReviewReply reply);
 
+    // recipient e' l'autore della risposta; non notifica se coincide con actor
+    void notifyReplyLike(String actor, Review review, ReviewReply reply);
+
     void removeFollow(String actor, String recipient);
 
     void removeLike(String actor, String reviewId);
+
+    void removeReplyLike(String actor, String replyId);
 
     void removeReply(String replyId);
 

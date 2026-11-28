@@ -5,6 +5,7 @@ import it.unipi.lsmsd.gamehub.model.Review;
 import it.unipi.lsmsd.gamehub.model.ReviewReply;
 import it.unipi.lsmsd.gamehub.repository.ReviewReplyRepository;
 import it.unipi.lsmsd.gamehub.repository.ReviewRepository;
+import it.unipi.lsmsd.gamehub.repository.UserNeo4jRepository;
 import it.unipi.lsmsd.gamehub.service.INotificationService;
 import it.unipi.lsmsd.gamehub.service.IReviewReplyService;
 import java.time.Duration;
@@ -18,9 +19,12 @@ import lombok.extern.slf4j.Slf4j;
 import org.bson.Document;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.mongodb.core.FindAndModifyOptions;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.aggregation.Aggregation;
 import org.springframework.data.mongodb.core.query.Criteria;
+import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
@@ -40,6 +44,7 @@ public class ReviewReplyService implements IReviewReplyService {
     @Autowired private ReviewRepository reviewRepository;
     @Autowired private MongoTemplate mongoTemplate;
     @Autowired private INotificationService notificationService;
+    @Autowired private UserNeo4jRepository userNeo4jRepository;
 
     @Override
     public ResponseEntity<Object> createReply(String username, ReplyRequestDTO request) {
@@ -244,6 +249,134 @@ public class ReviewReplyService implements IReviewReplyService {
             log.error("Errore in editReply", e);
             return new ResponseEntity<>(
                     "error editing the reply: " + e.getMessage(), HttpStatus.INTERNAL_SERVER_ERROR);
+        }
+    }
+
+    @Override
+    public ResponseEntity<Object> likeReply(String replyId, String username) {
+        try {
+            Optional<ReviewReply> found = replyRepository.findById(replyId);
+            if (found.isEmpty()) {
+                return new ResponseEntity<>("reply not found", HttpStatus.NOT_FOUND);
+            }
+            ReviewReply reply = found.get();
+            // non si mette like ai propri contenuti: va controllato prima di toccare il grafo
+            if (username.equals(reply.getUsername())) {
+                return new ResponseEntity<>("you cannot like your own reply", HttpStatus.FORBIDDEN);
+            }
+            if (reply.isDeleted()) {
+                return new ResponseEntity<>("reply was deleted", HttpStatus.CONFLICT);
+            }
+
+            Boolean alreadyLiked = userNeo4jRepository.addLikeToReply(username, replyId);
+            if (alreadyLiked == null) {
+                // nessuna riga: l'utente non esiste nel grafo, quindi non e' stato scritto nulla
+                return new ResponseEntity<>(
+                        "user not found in the graph", HttpStatus.INTERNAL_SERVER_ERROR);
+            }
+            if (alreadyLiked) {
+                return new ResponseEntity<>(reply, HttpStatus.OK);
+            }
+
+            ReviewReply updated;
+            try {
+                updated = changeLikeCount(Criteria.where("_id").is(replyId), 1);
+            } catch (Exception e) {
+                // write-then-rollback: senza il contatore su Mongo il like nel grafo non deve
+                // restare
+                rollbackLike(username, replyId, true);
+                throw e;
+            }
+            if (updated == null) {
+                rollbackLike(username, replyId, true);
+                return new ResponseEntity<>("reply not found", HttpStatus.NOT_FOUND);
+            }
+            notifyLikeBestEffort(username, updated);
+            return new ResponseEntity<>(updated, HttpStatus.OK);
+        } catch (Exception e) {
+            log.error("Errore in likeReply", e);
+            return new ResponseEntity<>(
+                    "error liking the reply: " + e.getMessage(), HttpStatus.INTERNAL_SERVER_ERROR);
+        }
+    }
+
+    @Override
+    public ResponseEntity<Object> unlikeReply(String replyId, String username) {
+        try {
+            Optional<ReviewReply> found = replyRepository.findById(replyId);
+            if (found.isEmpty()) {
+                return new ResponseEntity<>("reply not found", HttpStatus.NOT_FOUND);
+            }
+            Long removed = userNeo4jRepository.removeLikeFromReply(username, replyId);
+            if (removed == null || removed == 0) {
+                // il like non c'era: il contatore non si tocca
+                return new ResponseEntity<>(found.get(), HttpStatus.OK);
+            }
+
+            ReviewReply updated;
+            try {
+                // likeCount > 0: un contatore gia' a zero non scende sotto
+                updated =
+                        changeLikeCount(
+                                Criteria.where("_id").is(replyId).and("likeCount").gt(0), -1);
+            } catch (Exception e) {
+                rollbackLike(username, replyId, false);
+                throw e;
+            }
+            notificationService.removeReplyLike(username, replyId);
+            return new ResponseEntity<>(
+                    updated != null
+                            ? updated
+                            : replyRepository.findById(replyId).orElse(found.get()),
+                    HttpStatus.OK);
+        } catch (Exception e) {
+            log.error("Errore in unlikeReply", e);
+            return new ResponseEntity<>(
+                    "error removing the like: " + e.getMessage(), HttpStatus.INTERNAL_SERVER_ERROR);
+        }
+    }
+
+    @Override
+    public List<String> getLikedReplyIds(String username) {
+        try {
+            return userNeo4jRepository.findLikedReplyIds(username);
+        } catch (Exception e) {
+            log.error("Errore in getLikedReplyIds", e);
+            return Collections.emptyList();
+        }
+    }
+
+    // $inc atomico: due like quasi simultanei non si perdono con un read-modify-write
+    private ReviewReply changeLikeCount(Criteria criteria, int delta) {
+        return mongoTemplate.findAndModify(
+                Query.query(criteria),
+                new Update().inc("likeCount", delta),
+                FindAndModifyOptions.options().returnNew(true),
+                ReviewReply.class);
+    }
+
+    // annulla il passo sul grafo quando quello su Mongo e' fallito; non deve mascherare l'errore
+    // originale. wasAdd: true = il like era stato aggiunto (lo tolgo), false = era stato tolto
+    private void rollbackLike(String username, String replyId, boolean wasAdd) {
+        try {
+            if (wasAdd) {
+                userNeo4jRepository.removeLikeFromReply(username, replyId);
+            } else {
+                userNeo4jRepository.addLikeToReply(username, replyId);
+            }
+        } catch (Exception e) {
+            log.error("Rollback del like alla risposta {} fallito", replyId, e);
+        }
+    }
+
+    private void notifyLikeBestEffort(String username, ReviewReply reply) {
+        try {
+            reviewRepository
+                    .findById(reply.getReviewId())
+                    .ifPresent(
+                            review -> notificationService.notifyReplyLike(username, review, reply));
+        } catch (Exception e) {
+            log.error("Errore nella notifica del like alla risposta", e);
         }
     }
 }
