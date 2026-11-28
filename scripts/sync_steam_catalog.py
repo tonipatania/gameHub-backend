@@ -169,7 +169,9 @@ def main():
 
     known_appids, known_names = set(), set()
     for doc in mongo.games.find({}, {"name": 1, "URL.Header image": 1}):
-        known_names.add((doc.get("name") or "").strip().lower())
+        # alcuni giochi del dataset hanno il nome numerico (es. "1943") e Mongo lo restituisce
+        # come int: senza str() il confronto per nome andrebbe in errore
+        known_names.add(str(doc.get("name") or "").strip().lower())
         match = APPID_IN_URL.search(((doc.get("URL") or {}).get("Header image")) or "")
         if match:
             known_appids.add(int(match.group(1)))
