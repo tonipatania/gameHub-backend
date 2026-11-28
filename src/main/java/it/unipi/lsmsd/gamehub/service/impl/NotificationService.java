@@ -55,7 +55,11 @@ public class NotificationService implements INotificationService {
                 "notifyReply",
                 NotificationType.REPLY_REVIEW,
                 actor,
-                review.getUsername(),
+                // risposta diretta: l'autore della recensione; risposta a una risposta: solo
+                // l'autore di quella (chi e' rivolta), non anche l'autore della recensione
+                reply.getReplyToUsername() != null
+                        ? reply.getReplyToUsername()
+                        : review.getUsername(),
                 review.getTitle(),
                 review.getId(),
                 reply.getId(),

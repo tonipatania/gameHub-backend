@@ -9,7 +9,12 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public interface ReviewReplyRepository extends MongoRepository<ReviewReply, String> {
-    List<ReviewReply> findByReviewIdOrderByCreatedAtAsc(String reviewId, Pageable pageable);
+    // solo il primo livello: le risposte di secondo livello si caricano a parte
+    List<ReviewReply> findByReviewIdAndParentReplyIdIsNullOrderByCreatedAtAsc(
+            String reviewId, Pageable pageable);
+
+    List<ReviewReply> findByParentReplyIdOrderByCreatedAtAsc(
+            String parentReplyId, Pageable pageable);
 
     void deleteByReviewId(String reviewId);
 

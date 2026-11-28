@@ -4,13 +4,16 @@ import java.time.Instant;
 import lombok.*;
 import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.index.CompoundIndex;
+import org.springframework.data.mongodb.core.index.Indexed;
 import org.springframework.data.mongodb.core.mapping.Document;
 import org.springframework.data.mongodb.core.mapping.Field;
 
 // risposta di un utente a una recensione altrui. Sta in una collezione a parte e non dentro la
 // Review: le recensioni vengono copiate (embedded) nei documenti Game, e tenere li' anche le
-// risposte le farebbe divergere a ogni scrittura. Non esiste il "rispondi a una risposta": il
-// thread e' piatto, una recensione ha N risposte.
+// risposte le farebbe divergere a ogni scrittura. Il thread ha due livelli: le risposte di primo
+// livello (parentReplyId null) rispondono alla recensione, quelle di secondo livello stanno sotto
+// una risposta di primo livello; rispondere a una di secondo livello non crea un terzo livello,
+// finisce sotto lo stesso genitore e si rivolge all'autore di quella risposta (replyToUsername).
 @AllArgsConstructor
 @NoArgsConstructor
 @Getter
@@ -32,4 +35,19 @@ public class ReviewReply {
 
     @Field("createdAt")
     private Instant createdAt;
+
+    // risposta di primo livello sotto cui sta questa; null per quelle di primo livello
+    @Field("parentReplyId")
+    @Indexed
+    private String parentReplyId;
+
+    // autore della risposta a cui si risponde (anche di secondo livello); null se si risponde
+    // direttamente alla recensione. E' anche chi riceve la notifica.
+    @Field("replyToUsername")
+    private String replyToUsername;
+
+    public ReviewReply(
+            String id, String reviewId, String username, String comment, Instant createdAt) {
+        this(id, reviewId, username, comment, createdAt, null, null);
+    }
 }

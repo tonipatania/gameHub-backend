@@ -80,8 +80,9 @@ public class ReviewController {
         return reviewNeo4jService.removeReview(reviewId);
     }
 
-    // risposta a una recensione altrui: l'autore e' sempre l'utente del token e non si puo'
-    // rispondere alla propria recensione (403)
+    // risposta a una recensione altrui o a un'altra risposta (replyToId): l'autore e' sempre
+    // l'utente del token e non si puo' rispondere alla propria recensione (403), mentre si puo'
+    // rispondere a una risposta, anche propria
     @PostMapping("/reply")
     public ResponseEntity<Object> createReply(
             @AuthenticationPrincipal String username, @RequestBody ReplyRequestDTO request) {
@@ -112,6 +113,18 @@ public class ReviewController {
     @GetMapping("/replies")
     public ResponseEntity<List<ReviewReply>> getReplies(@RequestParam String reviewId) {
         return ResponseEntity.ok(replyService.getReplies(reviewId));
+    }
+
+    // risposte di secondo livello sotto una risposta di primo livello
+    @GetMapping("/replies/children")
+    public ResponseEntity<List<ReviewReply>> getChildReplies(@RequestParam String replyId) {
+        return ResponseEntity.ok(replyService.getChildReplies(replyId));
+    }
+
+    // "N risposte" sotto ogni risposta di primo livello, in una sola chiamata
+    @GetMapping("/replies/children/counts")
+    public ResponseEntity<Map<String, Long>> getChildReplyCounts(@RequestParam List<String> ids) {
+        return ResponseEntity.ok(replyService.countChildReplies(ids));
     }
 
     // conteggi per un gruppo di recensioni in una sola chiamata: la pagina di un gioco mostra

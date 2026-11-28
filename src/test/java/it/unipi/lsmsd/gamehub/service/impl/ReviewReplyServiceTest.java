@@ -62,6 +62,154 @@ class ReviewReplyServiceTest {
         verify(notificationService).notifyReply(eq("Lunark"), any(Review.class), eq(saved));
     }
 
+    private ReviewReply levelOneReplyBy(String username) {
+        return new ReviewReply("p1", "r1", username, "Primo livello", Instant.now());
+    }
+
+    private ReviewReply levelTwoReplyBy(String username, String parentId, String addressee) {
+        ReviewReply reply = new ReviewReply("p2", "r1", username, "Secondo livello", Instant.now());
+        reply.setParentReplyId(parentId);
+        reply.setReplyToUsername(addressee);
+        return reply;
+    }
+
+    private ReviewReply createReplyTo(String replyToId, String username) {
+        ResponseEntity<Object> response =
+                replyService.createReply(username, new ReplyRequestDTO("r1", "Ciao", replyToId));
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        return (ReviewReply) response.getBody();
+    }
+
+    @Test
+    void createReply_directlyToTheReview_isLevelOneWithNoParentNorAddressee() {
+        when(reviewRepository.findById("r1")).thenReturn(Optional.of(reviewBy("Kaistlin")));
+        when(replyRepository.save(any(ReviewReply.class))).thenAnswer(i -> i.getArgument(0));
+
+        ReviewReply saved = createReplyTo(null, "Lunark");
+
+        assertThat(saved.getParentReplyId()).isNull();
+        assertThat(saved.getReplyToUsername()).isNull();
+    }
+
+    @Test
+    void createReply_toALevelOneReply_isNestedUnderItAndAddressesItsAuthor() {
+        when(reviewRepository.findById("r1")).thenReturn(Optional.of(reviewBy("Kaistlin")));
+        when(replyRepository.findById("p1")).thenReturn(Optional.of(levelOneReplyBy("Lunark")));
+        when(replyRepository.save(any(ReviewReply.class))).thenAnswer(i -> i.getArgument(0));
+
+        ReviewReply saved = createReplyTo("p1", "Mario");
+
+        assertThat(saved.getParentReplyId()).isEqualTo("p1");
+        assertThat(saved.getReplyToUsername()).isEqualTo("Lunark");
+        assertThat(saved.getReviewId()).isEqualTo("r1");
+        verify(notificationService).notifyReply(eq("Mario"), any(Review.class), eq(saved));
+    }
+
+    @Test
+    void createReply_toALevelTwoReply_staysAtLevelTwoUnderTheSameParentWithAMention() {
+        when(reviewRepository.findById("r1")).thenReturn(Optional.of(reviewBy("Kaistlin")));
+        // p2 e' una risposta di secondo livello di Mario sotto p1: rispondergli non crea il terzo
+        // livello, finisce sotto p1 e si rivolge a Mario
+        when(replyRepository.findById("p2"))
+                .thenReturn(Optional.of(levelTwoReplyBy("Mario", "p1", "Lunark")));
+        when(replyRepository.save(any(ReviewReply.class))).thenAnswer(i -> i.getArgument(0));
+
+        ReviewReply saved = createReplyTo("p2", "Luigi");
+
+        assertThat(saved.getParentReplyId()).isEqualTo("p1");
+        assertThat(saved.getReplyToUsername()).isEqualTo("Mario");
+    }
+
+    @Test
+    void createReply_reviewAuthorAnswersAReplyInOwnThread_isAllowed() {
+        // non si risponde alla propria recensione, ma si puo' rispondere a chi ti ha risposto
+        when(reviewRepository.findById("r1")).thenReturn(Optional.of(reviewBy("Kaistlin")));
+        when(replyRepository.findById("p1")).thenReturn(Optional.of(levelOneReplyBy("Lunark")));
+        when(replyRepository.save(any(ReviewReply.class))).thenAnswer(i -> i.getArgument(0));
+
+        ReviewReply saved = createReplyTo("p1", "Kaistlin");
+
+        assertThat(saved.getUsername()).isEqualTo("Kaistlin");
+        assertThat(saved.getReplyToUsername()).isEqualTo("Lunark");
+    }
+
+    @Test
+    void createReply_toOwnReplyInOwnThread_isAllowed() {
+        when(reviewRepository.findById("r1")).thenReturn(Optional.of(reviewBy("Kaistlin")));
+        when(replyRepository.findById("p1")).thenReturn(Optional.of(levelOneReplyBy("Lunark")));
+        when(replyRepository.save(any(ReviewReply.class))).thenAnswer(i -> i.getArgument(0));
+
+        ReviewReply saved = createReplyTo("p1", "Lunark");
+
+        assertThat(saved.getParentReplyId()).isEqualTo("p1");
+        assertThat(saved.getReplyToUsername()).isEqualTo("Lunark");
+    }
+
+    @Test
+    void createReply_toOwnReviewEvenWithABlankReplyToId_isStillForbidden() {
+        when(reviewRepository.findById("r1")).thenReturn(Optional.of(reviewBy("Lunark")));
+
+        ResponseEntity<Object> response =
+                replyService.createReply("Lunark", new ReplyRequestDTO("r1", "Ciao", "  "));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        verify(replyRepository, never()).save(any(ReviewReply.class));
+    }
+
+    @Test
+    void createReply_toUnknownReply_returnsNotFoundAndNothingIsSaved() {
+        when(reviewRepository.findById("r1")).thenReturn(Optional.of(reviewBy("Kaistlin")));
+        when(replyRepository.findById("missing")).thenReturn(Optional.empty());
+
+        ResponseEntity<Object> response =
+                replyService.createReply("Lunark", new ReplyRequestDTO("r1", "Ciao", "missing"));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+        verify(replyRepository, never()).save(any(ReviewReply.class));
+        verify(notificationService, never()).notifyReply(any(), any(), any());
+    }
+
+    @Test
+    void createReply_toAReplyOfAnotherReview_returnsBadRequest() {
+        when(reviewRepository.findById("r1")).thenReturn(Optional.of(reviewBy("Kaistlin")));
+        ReviewReply foreign = new ReviewReply("p9", "r2", "Mario", "Altro thread", Instant.now());
+        when(replyRepository.findById("p9")).thenReturn(Optional.of(foreign));
+
+        ResponseEntity<Object> response =
+                replyService.createReply("Lunark", new ReplyRequestDTO("r1", "Ciao", "p9"));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        verify(replyRepository, never()).save(any(ReviewReply.class));
+    }
+
+    @Test
+    void getChildReplies_returnsTheRepliesUnderAParentFromTheRepository() {
+        ReviewReply child = levelTwoReplyBy("Mario", "p1", "Lunark");
+        when(replyRepository.findByParentReplyIdOrderByCreatedAtAsc(eq("p1"), any()))
+                .thenReturn(List.of(child));
+
+        assertThat(replyService.getChildReplies("p1")).containsExactly(child);
+    }
+
+    @Test
+    void getChildReplies_repositoryThrows_returnsEmptyList() {
+        when(replyRepository.findByParentReplyIdOrderByCreatedAtAsc(anyString(), any()))
+                .thenThrow(new RuntimeException("boom"));
+
+        assertThat(replyService.getChildReplies("p1")).isEmpty();
+    }
+
+    @Test
+    void countChildReplies_noIds_returnsEmptyWithoutQuerying() {
+        assertThat(replyService.countChildReplies(List.of())).isEmpty();
+        assertThat(replyService.countChildReplies(null)).isEmpty();
+        verify(mongoTemplate, never())
+                .aggregate(
+                        any(org.springframework.data.mongodb.core.aggregation.Aggregation.class),
+                        anyString(),
+                        any(Class.class));
+    }
+
     @Test
     void createReply_toOwnReview_isForbiddenAndNothingIsSaved() {
         when(reviewRepository.findById("r1")).thenReturn(Optional.of(reviewBy("Lunark")));
@@ -159,10 +307,21 @@ class ReviewReplyServiceTest {
 
     @Test
     void getReplies_repositoryThrows_returnsEmptyList() {
-        when(replyRepository.findByReviewIdOrderByCreatedAtAsc(anyString(), any()))
+        when(replyRepository.findByReviewIdAndParentReplyIdIsNullOrderByCreatedAtAsc(
+                        anyString(), any()))
                 .thenThrow(new RuntimeException("boom"));
 
         assertThat(replyService.getReplies("r1")).isEmpty();
+    }
+
+    @Test
+    void getReplies_returnsOnlyTheLevelOneRepliesOfTheReview() {
+        ReviewReply top = levelOneReplyBy("Lunark");
+        when(replyRepository.findByReviewIdAndParentReplyIdIsNullOrderByCreatedAtAsc(
+                        eq("r1"), any()))
+                .thenReturn(List.of(top));
+
+        assertThat(replyService.getReplies("r1")).containsExactly(top);
     }
 
     @Test

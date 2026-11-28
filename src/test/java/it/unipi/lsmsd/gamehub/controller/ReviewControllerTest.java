@@ -1,5 +1,6 @@
 package it.unipi.lsmsd.gamehub.controller;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -32,6 +33,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -286,6 +288,48 @@ class ReviewControllerTest {
         mockMvc.perform(get("/review/replies").param("reviewId", "r1"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].comment").value("Concordo"));
+    }
+
+    @Test
+    void getChildReplies_returnsTheRepliesUnderAParent() throws Exception {
+        ReviewReply child = new ReviewReply("p2", "r1", "Mario", "Grazie", Instant.now());
+        child.setParentReplyId("p1");
+        child.setReplyToUsername("Lunark");
+        when(replyService.getChildReplies("p1")).thenReturn(List.of(child));
+
+        mockMvc.perform(get("/review/replies/children").param("replyId", "p1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].parentReplyId").value("p1"))
+                .andExpect(jsonPath("$[0].replyToUsername").value("Lunark"));
+    }
+
+    @Test
+    void getChildReplyCounts_returnsCountsByParentId() throws Exception {
+        when(replyService.countChildReplies(List.of("p1", "p3"))).thenReturn(Map.of("p1", 2L));
+
+        mockMvc.perform(get("/review/replies/children/counts").param("ids", "p1", "p3"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.p1").value(2));
+    }
+
+    @Test
+    void createReply_toAReply_passesTheReplyToIdToTheService() throws Exception {
+        ReviewReply reply = new ReviewReply("p2", "r1", "Mario", "Grazie", Instant.now());
+        when(replyService.createReply(anyString(), any(ReplyRequestDTO.class)))
+                .thenReturn(new ResponseEntity<>(reply, HttpStatus.CREATED));
+
+        mockMvc.perform(
+                        post("/review/reply")
+                                .with(asUser("Mario"))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(
+                                        "{\"reviewId\":\"r1\",\"comment\":\"Grazie\","
+                                                + "\"replyToId\":\"p1\"}"))
+                .andExpect(status().isCreated());
+
+        ArgumentCaptor<ReplyRequestDTO> captor = ArgumentCaptor.forClass(ReplyRequestDTO.class);
+        verify(replyService).createReply(eq("Mario"), captor.capture());
+        assertThat(captor.getValue().getReplyToId()).isEqualTo("p1");
     }
 
     @Test

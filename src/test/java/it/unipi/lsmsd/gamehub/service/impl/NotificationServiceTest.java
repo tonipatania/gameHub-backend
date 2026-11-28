@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -112,6 +113,44 @@ class NotificationServiceTest {
         assertThat(n.getType()).isEqualTo(NotificationType.REPLY_REVIEW);
         assertThat(n.getReplyId()).isEqualTo("p1");
         assertThat(n.getExcerpt()).isEqualTo("Concordo!");
+    }
+
+    @Test
+    void notifyReply_nestedReply_goesOnlyToTheAnsweredAuthorNotToTheReviewAuthor() {
+        ReviewReply reply = new ReviewReply("p2", "r1", "Mario", "Grazie!", Instant.now());
+        reply.setParentReplyId("p1");
+        reply.setReplyToUsername("Lunark");
+
+        notificationService.notifyReply("Mario", review("Kaistlin", "Bellissimo"), reply);
+
+        verify(notificationRepository, times(1)).save(any(Notification.class));
+        Notification n = saved();
+        assertThat(n.getRecipient()).isEqualTo("Lunark");
+        assertThat(n.getType()).isEqualTo(NotificationType.REPLY_REVIEW);
+        assertThat(n.getReplyId()).isEqualTo("p2");
+    }
+
+    @Test
+    void notifyReply_nestedReplyAddressedToTheReviewAuthor_notifiesThemOnce() {
+        ReviewReply reply = new ReviewReply("p2", "r1", "Mario", "Grazie!", Instant.now());
+        reply.setParentReplyId("p1");
+        reply.setReplyToUsername("Kaistlin");
+
+        notificationService.notifyReply("Mario", review("Kaistlin", "Bellissimo"), reply);
+
+        verify(notificationRepository, times(1)).save(any(Notification.class));
+        assertThat(saved().getRecipient()).isEqualTo("Kaistlin");
+    }
+
+    @Test
+    void notifyReply_nestedReplyToOwnReply_isNotSaved() {
+        ReviewReply reply = new ReviewReply("p2", "r1", "Lunark", "Aggiungo", Instant.now());
+        reply.setParentReplyId("p1");
+        reply.setReplyToUsername("Lunark");
+
+        notificationService.notifyReply("Lunark", review("Kaistlin", "Bellissimo"), reply);
+
+        verify(notificationRepository, never()).save(any(Notification.class));
     }
 
     @Test

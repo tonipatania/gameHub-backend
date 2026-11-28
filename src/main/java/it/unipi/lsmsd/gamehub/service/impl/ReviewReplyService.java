@@ -59,17 +59,49 @@ public class ReviewReplyService implements IReviewReplyService {
             if (review.isEmpty()) {
                 return new ResponseEntity<>("review not found", HttpStatus.NOT_FOUND);
             }
-            // l'autore dice la sua nella recensione: le risposte sono per gli altri
-            if (username.equals(review.get().getUsername())) {
-                return new ResponseEntity<>(
-                        "you cannot reply to your own review", HttpStatus.FORBIDDEN);
+            String replyToId =
+                    request.getReplyToId() == null || request.getReplyToId().isBlank()
+                            ? null
+                            : request.getReplyToId();
+            String parentReplyId = null;
+            String replyToUsername = null;
+            if (replyToId == null) {
+                // l'autore dice la sua nella recensione: le risposte dirette sono per gli altri
+                if (username.equals(review.get().getUsername())) {
+                    return new ResponseEntity<>(
+                            "you cannot reply to your own review", HttpStatus.FORBIDDEN);
+                }
+            } else {
+                // a una risposta si puo' rispondere anche se e' propria (si continua il proprio
+                // thread): il divieto di sopra riguarda solo la recensione
+                Optional<ReviewReply> target = replyRepository.findById(replyToId);
+                if (target.isEmpty()) {
+                    return new ResponseEntity<>("reply not found", HttpStatus.NOT_FOUND);
+                }
+                if (!request.getReviewId().equals(target.get().getReviewId())) {
+                    return new ResponseEntity<>(
+                            "reply does not belong to this review", HttpStatus.BAD_REQUEST);
+                }
+                // massimo due livelli: rispondere a una risposta di secondo livello finisce sotto
+                // lo stesso genitore
+                parentReplyId =
+                        target.get().getParentReplyId() != null
+                                ? target.get().getParentReplyId()
+                                : target.get().getId();
+                replyToUsername = target.get().getUsername();
             }
 
             ReviewReply saved =
                     replyRepository.save(
                             new ReviewReply(
-                                    null, request.getReviewId(), username, comment, Instant.now()));
-            // l'autore della recensione viene avvisato (best effort: non fa fallire la risposta)
+                                    null,
+                                    request.getReviewId(),
+                                    username,
+                                    comment,
+                                    Instant.now(),
+                                    parentReplyId,
+                                    replyToUsername));
+            // chi ha ricevuto la risposta viene avvisato (best effort: non fa fallire la risposta)
             notificationService.notifyReply(username, review.get(), saved);
             return new ResponseEntity<>(saved, HttpStatus.CREATED);
         } catch (Exception e) {
@@ -83,7 +115,7 @@ public class ReviewReplyService implements IReviewReplyService {
     @Override
     public List<ReviewReply> getReplies(String reviewId) {
         try {
-            return replyRepository.findByReviewIdOrderByCreatedAtAsc(
+            return replyRepository.findByReviewIdAndParentReplyIdIsNullOrderByCreatedAtAsc(
                     reviewId, PageRequest.of(0, MAX_REPLIES_PER_REVIEW));
         } catch (Exception e) {
             log.error("Errore in getReplies", e);
@@ -92,16 +124,37 @@ public class ReviewReplyService implements IReviewReplyService {
     }
 
     @Override
-    public Map<String, Long> countReplies(List<String> reviewIds) {
+    public List<ReviewReply> getChildReplies(String parentReplyId) {
         try {
-            if (reviewIds == null || reviewIds.isEmpty()) {
+            return replyRepository.findByParentReplyIdOrderByCreatedAtAsc(
+                    parentReplyId, PageRequest.of(0, MAX_REPLIES_PER_REVIEW));
+        } catch (Exception e) {
+            log.error("Errore in getChildReplies", e);
+            return Collections.emptyList();
+        }
+    }
+
+    @Override
+    public Map<String, Long> countReplies(List<String> reviewIds) {
+        return countBy("reviewId", reviewIds, "countReplies");
+    }
+
+    @Override
+    public Map<String, Long> countChildReplies(List<String> parentReplyIds) {
+        return countBy("parentReplyId", parentReplyIds, "countChildReplies");
+    }
+
+    // conta le risposte raggruppando per field (per reviewId si contano entrambi i livelli)
+    private Map<String, Long> countBy(String field, List<String> ids, String operation) {
+        try {
+            if (ids == null || ids.isEmpty()) {
                 return Collections.emptyMap();
             }
-            List<String> ids = reviewIds.stream().distinct().limit(MAX_COUNT_IDS).toList();
+            List<String> distinct = ids.stream().distinct().limit(MAX_COUNT_IDS).toList();
             Aggregation aggregation =
                     Aggregation.newAggregation(
-                            Aggregation.match(Criteria.where("reviewId").in(ids)),
-                            Aggregation.group("reviewId").count().as("count"));
+                            Aggregation.match(Criteria.where(field).in(distinct)),
+                            Aggregation.group(field).count().as("count"));
             Map<String, Long> counts = new HashMap<>();
             for (Document row :
                     mongoTemplate
@@ -111,7 +164,7 @@ public class ReviewReplyService implements IReviewReplyService {
             }
             return counts;
         } catch (Exception e) {
-            log.error("Errore in countReplies", e);
+            log.error("Errore in {}", operation, e);
             return Collections.emptyMap();
         }
     }
