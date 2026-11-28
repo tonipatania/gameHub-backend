@@ -115,8 +115,14 @@ class AccountServiceIT extends IntegrationTestSupport {
         // il like di mario alla recensione di luigi e' stato tolto dal contatore
         assertThat(mongoTemplate.findById(luigiReview.getId(), Review.class).getLikeCount())
                 .isZero();
-        // risposte: quella di mario e quella alla sua recensione sono sparite
-        assertThat(mongoTemplate.findAll(ReviewReply.class)).isEmpty();
+        // risposte: quella alla sua recensione e' sparita, quella che ha scritto sotto la
+        // recensione
+        // di luigi resta come segnaposto anonimo (luigi perde il contesto altrimenti)
+        assertThat(mongoTemplate.findAll(ReviewReply.class))
+                .extracting(
+                        ReviewReply::getUsername, ReviewReply::getComment, ReviewReply::isDeleted)
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple("[deleted]", "[deleted]", true));
         // notifiche e attivita' che nominano mario (come autore o come bersaglio) sono sparite
         assertThat(mongoTemplate.findAll(Notification.class)).isEmpty();
         assertThat(mongoTemplate.findAll(Activity.class))
@@ -159,6 +165,80 @@ class AccountServiceIT extends IntegrationTestSupport {
         ResponseEntity<String> second = accountService.deleteAccount("mario", PASSWORD);
 
         assertThat(second.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+    }
+
+    @Test
+    void deleteAccount_replyThreads_keepContextAndCleanUpLikesAndMentions() {
+        // luigi risponde a mario (sotto la recensione di mario), mario risponde a luigi sotto la
+        // recensione di luigi; luigi risponde a quella di mario e le mette like; mario mette like
+        // a una risposta di luigi
+        ReviewReply marioTop =
+                mongoTemplate.save(
+                        new ReviewReply(
+                                null, luigiReview.getId(), "mario", "da mario", Instant.now()));
+        ReviewReply luigiUnderMario =
+                mongoTemplate.save(
+                        new ReviewReply(
+                                null,
+                                luigiReview.getId(),
+                                "luigi",
+                                "risposta a mario",
+                                Instant.now(),
+                                marioTop.getId(),
+                                "mario"));
+        ReviewReply luigiTop =
+                mongoTemplate.save(
+                        new ReviewReply(
+                                null, luigiReview.getId(), "luigi", "da luigi", Instant.now()));
+        luigiTop.setLikeCount(1);
+        mongoTemplate.save(luigiTop);
+        marioTop.setLikeCount(1);
+        mongoTemplate.save(marioTop);
+        for (ReviewReply reply : List.of(marioTop, luigiTop)) {
+            neo4jClient
+                    .query("CREATE (:ReplyNeo4j {id: $id})")
+                    .bindAll(Map.of("id", reply.getId()))
+                    .run();
+        }
+        neo4jClient
+                .query(
+                        "MATCH (m:UserNeo4j {username:'mario'}), (l:UserNeo4j {username:'luigi'}), "
+                                + "(rm:ReplyNeo4j {id:$rm}), (rl:ReplyNeo4j {id:$rl}) "
+                                + "CREATE (l)-[:LIKE]->(rm), (m)-[:LIKE]->(rl)")
+                .bindAll(Map.of("rm", marioTop.getId(), "rl", luigiTop.getId()))
+                .run();
+
+        assertThat(accountService.deleteAccount("mario", PASSWORD).getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+
+        // la risposta di mario resta, anonima e congelata, con i like che aveva ricevuto e con la
+        // risposta di luigi ancora sotto di lei
+        ReviewReply anonymized = mongoTemplate.findById(marioTop.getId(), ReviewReply.class);
+        assertThat(anonymized.getUsername()).isEqualTo("[deleted]");
+        assertThat(anonymized.getComment()).isEqualTo("[deleted]");
+        assertThat(anonymized.isDeleted()).isTrue();
+        assertThat(anonymized.getLikeCount()).isEqualTo(1);
+        ReviewReply child = mongoTemplate.findById(luigiUnderMario.getId(), ReviewReply.class);
+        assertThat(child.getParentReplyId()).isEqualTo(marioTop.getId());
+        assertThat(child.getComment()).isEqualTo("risposta a mario");
+        // ma non nomina piu' mario come destinatario
+        assertThat(child.getReplyToUsername()).isEqualTo("[deleted]");
+        // il like che mario aveva dato a luigi e' stato tolto dal contatore e dal grafo
+        assertThat(mongoTemplate.findById(luigiTop.getId(), ReviewReply.class).getLikeCount())
+                .isZero();
+        assertThat(
+                        count(
+                                "MATCH (:UserNeo4j)-[l:LIKE]->(:ReplyNeo4j {id:'"
+                                        + luigiTop.getId()
+                                        + "'}) RETURN count(l)"))
+                .isZero();
+        // il nome di mario non compare piu' in nessuna risposta
+        assertThat(mongoTemplate.findAll(ReviewReply.class))
+                .extracting(ReviewReply::getUsername)
+                .doesNotContain("mario");
+        assertThat(mongoTemplate.findAll(ReviewReply.class))
+                .extracting(ReviewReply::getReplyToUsername)
+                .doesNotContain("mario");
     }
 
     private long count(String cypher) {

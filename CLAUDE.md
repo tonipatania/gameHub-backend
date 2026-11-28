@@ -84,10 +84,20 @@ done stays done. The only thing this guarantees is that the Mongo user document 
 so a failure midway leaves a loginable account the user can retry, rather than an orphaned Neo4j
 node with no Mongo user.
 
-Order: likes given (`likeCount` decremented on others' reviews) -> own reviews + their
-replies/notifications/activity/`ReviewNeo4j` nodes -> replies, notifications, activity,
-`feed_states` naming the user -> embedded `Game.reviews` refreshed for touched games -> Neo4j
-`DETACH DELETE` of the user node (follows, wishlist) -> Mongo user document.
+Order: likes given on reviews (`likeCount` decremented on others' reviews) -> likes given on
+replies (same shape, `consumeAllLikedReplyIds`) -> own reviews + their replies (every level, with
+the `ReplyNeo4j` nodes) / notifications / activity / `ReviewNeo4j` nodes -> the user's replies under
+other people's reviews are **soft-deleted and anonymized**, notifications, activity, `feed_states`
+naming the user -> embedded `Game.reviews` refreshed for touched games -> Neo4j `DETACH DELETE` of
+the user node (follows, wishlist) -> Mongo user document.
+
+Reply cleanup lives in `ReviewReplyService` (`removeRepliesOfReviews`, `anonymizeUserReplies`,
+`removeGivenReplyLikes`), shared with review deletion, and throws instead of returning a
+`ResponseEntity` so the caller stops and the operation can be retried. A user's replies under other
+people's reviews are not deleted but turned into the same `[deleted]` placeholder as a
+user-deleted reply (`deleted=true`, text and `username` replaced by `[deleted]`; `replyToUsername`
+of replies addressed to them too), so replies written under them keep their context. `[deleted]`
+can't collide with a real username: `RegistrationDTO` only allows `[A-Za-z0-9._-]`.
 
 Retrying after a failure is safe **only because each step is written to also be idempotent on its
 own**, not because of any compensating rollback — a step that just re-reads "what's left to do"
@@ -125,7 +135,28 @@ than add more machinery — revisit only if they turn out to matter in practice)
 
 Wrong password is 403 (never 401: the frontend logs out on any 401), admins get 409, attempts are
 rate-limited like `/login`. Covered by `AccountServiceTest` and `AccountServiceIT`. Any new
-collection that stores a username must be added to `AccountService.removeUserContent`.
+collection that stores a username must be added to `AccountService.removeUserContent`
+(replies are handled through `IReviewReplyService.anonymizeUserReplies`).
+
+## Comment threads (review replies)
+
+A review is the top-level comment; replies live in their own `review_replies` collection
+(`ReviewReply`), not inside the review (reviews are embedded in `Game`, replies would drift).
+
+- **Two levels.** `parentReplyId == null` answers the review; otherwise it sits under a level-1
+  reply. Replying to a level-2 reply stays under the same parent and records `replyToUsername`
+  (the @mention). `POST /review/reply` takes `replyToId` (a reply of any level) to nest.
+- **Self rules.** No reply directly to your own review (403). You can answer replies in your own
+  thread, including your own. No self-like.
+- **Soft delete.** Deleting a reply (author only) keeps the row as `[deleted]`; children stay.
+  A deleted reply is frozen: reply / edit / like / delete again -> 409 (unlike is still allowed
+  so the counter can be cleaned). Replies are only hard-deleted with their review.
+- **Edit.** `PUT /review/reply/{id}`, author only, within `EDIT_WINDOW` (15 min), sets `editedAt`
+  and refreshes the excerpt of already-sent notifications.
+- **Likes.** `POST|DELETE /review/reply/{id}/like`: Neo4j edge `UserNeo4j -[:LIKE]-> ReplyNeo4j`
+  (node `MERGE`d on first like, no creation-time write) + atomic `$inc` of `likeCount` in Mongo,
+  graph first and undone if the Mongo step fails. `LIKE_REPLY` notification only (no activity feed).
+- **Notifications.** Direct reply -> review author; nested reply -> only the author being answered.
 
 ## Layering
 

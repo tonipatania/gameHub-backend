@@ -5,6 +5,7 @@ import java.util.Collection;
 import java.util.List;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.mongodb.repository.MongoRepository;
+import org.springframework.data.mongodb.repository.Query;
 import org.springframework.stereotype.Repository;
 
 @Repository
@@ -16,9 +17,9 @@ public interface ReviewReplyRepository extends MongoRepository<ReviewReply, Stri
     List<ReviewReply> findByParentReplyIdOrderByCreatedAtAsc(
             String parentReplyId, Pageable pageable);
 
-    void deleteByReviewId(String reviewId);
+    // solo gli _id: servono a ripulire il grafo prima di cancellare le righe
+    @Query(value = "{ 'reviewId': { $in: ?0 } }", fields = "{ '_id': 1 }")
+    List<ReviewReply> findIdsByReviewIdIn(Collection<String> reviewIds);
 
     void deleteByReviewIdIn(Collection<String> reviewIds);
-
-    void deleteByUsername(String username);
 }

@@ -9,13 +9,13 @@ import it.unipi.lsmsd.gamehub.repository.GameRepository;
 import it.unipi.lsmsd.gamehub.repository.LoginRepository;
 import it.unipi.lsmsd.gamehub.repository.NotificationRepository;
 import it.unipi.lsmsd.gamehub.repository.ReviewNeo4jRepository;
-import it.unipi.lsmsd.gamehub.repository.ReviewReplyRepository;
 import it.unipi.lsmsd.gamehub.repository.ReviewRepository;
 import it.unipi.lsmsd.gamehub.repository.UserNeo4jRepository;
 import it.unipi.lsmsd.gamehub.security.LoginRateLimiter;
 import it.unipi.lsmsd.gamehub.service.IAccountService;
 import it.unipi.lsmsd.gamehub.service.IGameService;
 import it.unipi.lsmsd.gamehub.service.ILoginService;
+import it.unipi.lsmsd.gamehub.service.IReviewReplyService;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
@@ -41,7 +41,7 @@ public class AccountService implements IAccountService {
     @Autowired private LoginRepository loginRepository;
     @Autowired private ILoginService loginService;
     @Autowired private ReviewRepository reviewRepository;
-    @Autowired private ReviewReplyRepository replyRepository;
+    @Autowired private IReviewReplyService replyService;
     @Autowired private NotificationRepository notificationRepository;
     @Autowired private ActivityRepository activityRepository;
     @Autowired private GameRepository gameRepository;
@@ -90,6 +90,7 @@ public class AccountService implements IAccountService {
         try {
             Set<String> affectedGames = new LinkedHashSet<>();
             removeGivenLikes(username, affectedGames);
+            replyService.removeGivenReplyLikes(username);
             removeOwnReviews(username, affectedGames);
             removeUserContent(username);
             refreshEmbeddedReviews(affectedGames);
@@ -136,7 +137,7 @@ public class AccountService implements IAccountService {
             return;
         }
         List<String> ids = reviews.stream().map(Review::getId).toList();
-        replyRepository.deleteByReviewIdIn(ids);
+        replyService.removeRepliesOfReviews(ids);
         notificationRepository.deleteByReviewIdIn(ids);
         activityRepository.deleteByReviewIdIn(ids);
         reviewNeo4jRepository.deleteAllWithRelationshipsByIdIn(ids);
@@ -146,7 +147,8 @@ public class AccountService implements IAccountService {
 
     // tutto il resto che porta il nome dell'utente, sia come autore sia come destinatario
     private void removeUserContent(String username) {
-        replyRepository.deleteByUsername(username);
+        // le risposte scritte sotto le recensioni altrui restano come segnaposto anonimo
+        replyService.anonymizeUserReplies(username);
         notificationRepository.deleteByRecipient(username);
         notificationRepository.deleteByActor(username);
         activityRepository.deleteByUsername(username);

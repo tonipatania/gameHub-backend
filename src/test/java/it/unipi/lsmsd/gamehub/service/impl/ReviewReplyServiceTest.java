@@ -1,11 +1,14 @@
 package it.unipi.lsmsd.gamehub.service.impl;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -23,6 +26,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -666,5 +670,97 @@ class ReviewReplyServiceTest {
 
         doThrow(new RuntimeException("boom")).when(userNeo4jRepository).findLikedReplyIds("Luigi");
         assertThat(replyService.getLikedReplyIds("Luigi")).isEmpty();
+    }
+
+    // --- cascate: cancellazione di recensione e di account ---------------------------------
+
+    @Test
+    void removeRepliesOfReviews_deletesTheGraphNodesBeforeTheMongoRows() {
+        when(replyRepository.findIdsByReviewIdIn(List.of("r1")))
+                .thenReturn(
+                        List.of(
+                                new ReviewReply("p1", "r1", "Lunark", "a", Instant.now()),
+                                new ReviewReply("p2", "r1", "Mario", "b", Instant.now())));
+
+        replyService.removeRepliesOfReviews(List.of("r1"));
+
+        // prima Neo4j: se fallisce Mongo e' intatto e si puo' ritentare con gli stessi id
+        InOrder order = inOrder(userNeo4jRepository, replyRepository);
+        order.verify(userNeo4jRepository).deleteReplyNodesByIdIn(List.of("p1", "p2"));
+        order.verify(replyRepository).deleteByReviewIdIn(List.of("r1"));
+    }
+
+    @Test
+    void removeRepliesOfReviews_nothingToRemove_touchesNoDatabase() {
+        when(replyRepository.findIdsByReviewIdIn(List.of("r1"))).thenReturn(List.of());
+
+        replyService.removeRepliesOfReviews(List.of("r1"));
+        replyService.removeRepliesOfReviews(List.of());
+        replyService.removeRepliesOfReviews(null);
+
+        verify(userNeo4jRepository, never()).deleteReplyNodesByIdIn(any());
+        verify(replyRepository, never()).deleteByReviewIdIn(any());
+    }
+
+    @Test
+    void removeRepliesOfReviews_graphFails_throwsAndLeavesTheMongoRowsInPlace() {
+        when(replyRepository.findIdsByReviewIdIn(List.of("r1")))
+                .thenReturn(List.of(new ReviewReply("p1", "r1", "Lunark", "a", Instant.now())));
+        doThrow(new IllegalStateException("neo4j down"))
+                .when(userNeo4jRepository)
+                .deleteReplyNodesByIdIn(any());
+
+        assertThatThrownBy(() -> replyService.removeRepliesOfReviews(List.of("r1")))
+                .isInstanceOf(IllegalStateException.class);
+
+        verify(replyRepository, never()).deleteByReviewIdIn(any());
+    }
+
+    @Test
+    void anonymizeUserReplies_softDeletesTheirRepliesAndTheMentionsOfThem() {
+        replyService.anonymizeUserReplies("mario");
+
+        ArgumentCaptor<Query> queries = ArgumentCaptor.forClass(Query.class);
+        ArgumentCaptor<UpdateDefinition> updates = ArgumentCaptor.forClass(UpdateDefinition.class);
+        verify(mongoTemplate, times(2))
+                .updateMulti(queries.capture(), updates.capture(), eq(ReviewReply.class));
+
+        // le sue risposte: segnaposto, senza il nome e senza il testo, ma le righe restano
+        assertThat(queries.getAllValues().get(0).getQueryObject().toJson()).contains("mario");
+        String own = updates.getAllValues().get(0).getUpdateObject().toJson();
+        assertThat(own)
+                .contains("\"deleted\": true")
+                .contains("\"comment\": \"[deleted]\"")
+                .contains("\"username\": \"[deleted]\"");
+        // chi gli aveva risposto non porta piu' il suo nome come destinatario
+        assertThat(queries.getAllValues().get(1).getQueryObject().toJson())
+                .contains("replyToUsername")
+                .contains("mario");
+        assertThat(updates.getAllValues().get(1).getUpdateObject().toJson())
+                .contains("\"replyToUsername\": \"[deleted]\"");
+    }
+
+    @Test
+    void removeGivenReplyLikes_decrementsTheLikedRepliesOnce() {
+        when(userNeo4jRepository.consumeAllLikedReplyIds("mario")).thenReturn(List.of("p1", "p2"));
+
+        replyService.removeGivenReplyLikes("mario");
+
+        ArgumentCaptor<Query> query = ArgumentCaptor.forClass(Query.class);
+        verify(mongoTemplate)
+                .updateMulti(query.capture(), any(UpdateDefinition.class), eq(ReviewReply.class));
+        // mai sotto zero, come per le recensioni
+        assertThat(query.getValue().getQueryObject().toJson()).contains("likeCount");
+    }
+
+    @Test
+    void removeGivenReplyLikes_nothingLeftToConsume_changesNothing() {
+        // ritentativo: le relazioni sono gia' state consumate, quindi niente da decrementare
+        when(userNeo4jRepository.consumeAllLikedReplyIds("mario")).thenReturn(List.of());
+
+        replyService.removeGivenReplyLikes("mario");
+
+        verify(mongoTemplate, never())
+                .updateMulti(any(Query.class), any(UpdateDefinition.class), eq(ReviewReply.class));
     }
 }

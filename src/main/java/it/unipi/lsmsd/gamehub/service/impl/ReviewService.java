@@ -5,10 +5,10 @@ import it.unipi.lsmsd.gamehub.model.Game;
 import it.unipi.lsmsd.gamehub.model.Review;
 import it.unipi.lsmsd.gamehub.repository.GameRepository;
 import it.unipi.lsmsd.gamehub.repository.LoginRepository;
-import it.unipi.lsmsd.gamehub.repository.ReviewReplyRepository;
 import it.unipi.lsmsd.gamehub.repository.ReviewRepository;
 import it.unipi.lsmsd.gamehub.service.IGameService;
 import it.unipi.lsmsd.gamehub.service.INotificationService;
+import it.unipi.lsmsd.gamehub.service.IReviewReplyService;
 import it.unipi.lsmsd.gamehub.service.IReviewService;
 import java.time.Instant;
 import java.util.List;
@@ -30,7 +30,7 @@ public class ReviewService implements IReviewService {
 
     @Autowired private ReviewRepository reviewRepository;
 
-    @Autowired private ReviewReplyRepository replyRepository;
+    @Autowired private IReviewReplyService replyService;
 
     @Autowired private GameRepository gameRepository;
 
@@ -97,9 +97,11 @@ public class ReviewService implements IReviewService {
                 return new ResponseEntity<>("Review not found", HttpStatus.NOT_FOUND);
             }
 
+            // le risposte non hanno senso senza la recensione a cui rispondono. Vanno prima di
+            // lei: se la pulizia (anche del grafo) fallisce la recensione c'e' ancora e la
+            // cancellazione si puo' ritentare, invece di lasciare risposte orfane per sempre
+            replyService.removeRepliesOfReviews(List.of(id));
             reviewRepository.deleteById(id);
-            // le risposte non hanno senso senza la recensione a cui rispondono
-            replyRepository.deleteByReviewId(id);
             notificationService.removeForReview(id);
 
             List<Game> game = gameRepository.findByName(review.get().getTitle());

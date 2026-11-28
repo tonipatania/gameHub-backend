@@ -2,6 +2,7 @@ package it.unipi.lsmsd.gamehub.service;
 
 import it.unipi.lsmsd.gamehub.DTO.ReplyRequestDTO;
 import it.unipi.lsmsd.gamehub.model.ReviewReply;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import org.springframework.http.ResponseEntity;
@@ -48,4 +49,21 @@ public interface IReviewReplyService {
 
     // id delle risposte a cui l'utente ha messo like, per marcare i cuori lato client
     List<String> getLikedReplyIds(String username);
+
+    // --- cascate, usate dalla cancellazione di una recensione e di un account. Non rispondono con
+    // un ResponseEntity: lanciano se un passo fallisce, cosi' il chiamante non va avanti e
+    // l'operazione si puo' ritentare (ogni passo e' idempotente) ---
+
+    // cancella per davvero tutte le risposte (ogni livello) alle recensioni indicate, con i nodi e
+    // i like nel grafo. Prima Neo4j e poi Mongo: se il grafo fallisce le righe restano e gli id
+    // si ritrovano al tentativo dopo
+    void removeRepliesOfReviews(Collection<String> reviewIds);
+
+    // le risposte dell'utente restano come segnaposto anonimo ("[deleted]", congelate) perche'
+    // chi ha risposto sotto non perda il contesto; chi le nominava come destinatario non porta
+    // piu' il suo nome
+    void anonymizeUserReplies(String username);
+
+    // toglie i like che l'utente ha dato alle risposte (grafo e likeCount)
+    void removeGivenReplyLikes(String username);
 }

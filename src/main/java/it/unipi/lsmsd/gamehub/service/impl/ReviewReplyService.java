@@ -10,6 +10,7 @@ import it.unipi.lsmsd.gamehub.service.INotificationService;
 import it.unipi.lsmsd.gamehub.service.IReviewReplyService;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -39,6 +40,9 @@ public class ReviewReplyService implements IReviewReplyService {
     // dopo questo tempo il testo non si cambia piu': sotto potrebbero esserci gia' delle risposte
     static final Duration EDIT_WINDOW = Duration.ofMinutes(15);
     static final String DELETED_TEXT = "[deleted]";
+    // al posto dello username di un account cancellato; la registrazione ammette solo
+    // [A-Za-z0-9._-] (vedi RegistrationDTO), quindi nessun utente vero puo' chiamarsi cosi'
+    static final String DELETED_USER = "[deleted]";
 
     @Autowired private ReviewReplyRepository replyRepository;
     @Autowired private ReviewRepository reviewRepository;
@@ -378,5 +382,50 @@ public class ReviewReplyService implements IReviewReplyService {
         } catch (Exception e) {
             log.error("Errore nella notifica del like alla risposta", e);
         }
+    }
+
+    @Override
+    public void removeRepliesOfReviews(Collection<String> reviewIds) {
+        if (reviewIds == null || reviewIds.isEmpty()) {
+            return;
+        }
+        List<String> replyIds =
+                replyRepository.findIdsByReviewIdIn(reviewIds).stream()
+                        .map(ReviewReply::getId)
+                        .toList();
+        if (replyIds.isEmpty()) {
+            return;
+        }
+        userNeo4jRepository.deleteReplyNodesByIdIn(replyIds);
+        replyRepository.deleteByReviewIdIn(reviewIds);
+    }
+
+    @Override
+    public void anonymizeUserReplies(String username) {
+        mongoTemplate.updateMulti(
+                Query.query(Criteria.where("username").is(username)),
+                new Update()
+                        .set("deleted", true)
+                        .set("comment", DELETED_TEXT)
+                        .set("username", DELETED_USER)
+                        .unset("editedAt"),
+                ReviewReply.class);
+        mongoTemplate.updateMulti(
+                Query.query(Criteria.where("replyToUsername").is(username)),
+                new Update().set("replyToUsername", DELETED_USER),
+                ReviewReply.class);
+    }
+
+    @Override
+    public void removeGivenReplyLikes(String username) {
+        List<String> likedIds = userNeo4jRepository.consumeAllLikedReplyIds(username);
+        if (likedIds == null || likedIds.isEmpty()) {
+            return;
+        }
+        // >0 come in unlikeReply: il contatore non scende mai sotto zero
+        mongoTemplate.updateMulti(
+                Query.query(Criteria.where("_id").in(likedIds).and("likeCount").gt(0)),
+                new Update().inc("likeCount", -1),
+                ReviewReply.class);
     }
 }

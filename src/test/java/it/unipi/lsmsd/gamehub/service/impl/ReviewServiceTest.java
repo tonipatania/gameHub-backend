@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -14,15 +16,16 @@ import it.unipi.lsmsd.gamehub.model.Review;
 import it.unipi.lsmsd.gamehub.model.User;
 import it.unipi.lsmsd.gamehub.repository.GameRepository;
 import it.unipi.lsmsd.gamehub.repository.LoginRepository;
-import it.unipi.lsmsd.gamehub.repository.ReviewReplyRepository;
 import it.unipi.lsmsd.gamehub.repository.ReviewRepository;
 import it.unipi.lsmsd.gamehub.service.IGameService;
 import it.unipi.lsmsd.gamehub.service.INotificationService;
+import it.unipi.lsmsd.gamehub.service.IReviewReplyService;
 import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -36,7 +39,7 @@ class ReviewServiceTest {
     @Mock private GameRepository gameRepository;
     @Mock private LoginRepository loginRepository;
     @Mock private IGameService gameService;
-    @Mock private ReviewReplyRepository replyRepository;
+    @Mock private IReviewReplyService replyService;
     @Mock private INotificationService notificationService;
 
     @InjectMocks private ReviewService reviewService;
@@ -125,9 +128,11 @@ class ReviewServiceTest {
         ResponseEntity<String> response = reviewService.deleteReview("r1");
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-        verify(reviewRepository).deleteById("r1");
-        // le risposte spariscono insieme alla recensione a cui rispondono
-        verify(replyRepository).deleteByReviewId("r1");
+        // le risposte (e i loro nodi nel grafo) spariscono prima della recensione a cui
+        // rispondono: se la pulizia fallisce la recensione c'e' ancora e si puo' ritentare
+        InOrder order = inOrder(replyService, reviewRepository);
+        order.verify(replyService).removeRepliesOfReviews(List.of("r1"));
+        order.verify(reviewRepository).deleteById("r1");
         // e con loro le notifiche che puntavano a quella recensione
         verify(notificationService).removeForReview("r1");
         verify(gameService).updateGameReviewFromScratch(any(Game.class), eq(20));
@@ -144,6 +149,19 @@ class ReviewServiceTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         verify(reviewRepository).deleteById("r1");
         verify(gameService, never()).updateGameReviewFromScratch(any(Game.class), anyInt());
+    }
+
+    @Test
+    void deleteReview_replyCleanupFails_keepsTheReviewSoItCanBeRetried() {
+        when(reviewRepository.findById("r1")).thenReturn(Optional.of(review("r1", "BARRIER X")));
+        doThrow(new IllegalStateException("neo4j down"))
+                .when(replyService)
+                .removeRepliesOfReviews(List.of("r1"));
+
+        ResponseEntity<String> response = reviewService.deleteReview("r1");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+        verify(reviewRepository, never()).deleteById("r1");
     }
 
     @Test

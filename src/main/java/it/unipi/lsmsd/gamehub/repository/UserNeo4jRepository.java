@@ -180,6 +180,16 @@ public interface UserNeo4jRepository extends Neo4jRepository<UserNeo4j, String> 
             "MATCH (user:UserNeo4j{username:$username})-[:LIKE]->(reply:ReplyNeo4j) RETURN reply.id LIMIT 5000")
     List<String> findLikedReplyIds(@Param("username") String username);
 
+    // come consumeAllLikedReviewIds: legge e cancella i like dati alle risposte nella stessa
+    // query, cosi' un ritentativo non decrementa due volte il likeCount su Mongo
+    @Query(
+            "MATCH (a:UserNeo4j {username: $username})-[l:LIKE]->(r:ReplyNeo4j) DELETE l RETURN r.id")
+    List<String> consumeAllLikedReplyIds(@Param("username") String username);
+
+    // risposte cancellate per davvero (con la recensione): via il nodo e i like che portava
+    @Query("MATCH (r:ReplyNeo4j) WHERE r.id IN $ids DETACH DELETE r")
+    void deleteReplyNodesByIdIn(@Param("ids") java.util.Collection<String> ids);
+
     // DA MODIFICARE NEL MAIN->AGGIUNGE LIKE AD UNA REVIEW
     @Query(
             "MATCH (u:UserNeo4j {username:$username}), (g:ReviewNeo4j {id: $id}) "

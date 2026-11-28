@@ -21,12 +21,12 @@ import it.unipi.lsmsd.gamehub.repository.GameRepository;
 import it.unipi.lsmsd.gamehub.repository.LoginRepository;
 import it.unipi.lsmsd.gamehub.repository.NotificationRepository;
 import it.unipi.lsmsd.gamehub.repository.ReviewNeo4jRepository;
-import it.unipi.lsmsd.gamehub.repository.ReviewReplyRepository;
 import it.unipi.lsmsd.gamehub.repository.ReviewRepository;
 import it.unipi.lsmsd.gamehub.repository.UserNeo4jRepository;
 import it.unipi.lsmsd.gamehub.security.LoginRateLimiter;
 import it.unipi.lsmsd.gamehub.service.IGameService;
 import it.unipi.lsmsd.gamehub.service.ILoginService;
+import it.unipi.lsmsd.gamehub.service.IReviewReplyService;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -46,7 +46,7 @@ class AccountServiceTest {
     @Mock private LoginRepository loginRepository;
     @Mock private ILoginService loginService;
     @Mock private ReviewRepository reviewRepository;
-    @Mock private ReviewReplyRepository replyRepository;
+    @Mock private IReviewReplyService replyService;
     @Mock private NotificationRepository notificationRepository;
     @Mock private ActivityRepository activityRepository;
     @Mock private GameRepository gameRepository;
@@ -155,13 +155,16 @@ class AccountServiceTest {
                         any(UpdateDefinition.class),
                         org.mockito.ArgumentMatchers.eq(Review.class));
         // la recensione propria sparisce con tutto cio' che vi si appoggia
-        verify(replyRepository).deleteByReviewIdIn(List.of("own1"));
+        verify(replyService).removeRepliesOfReviews(List.of("own1"));
         verify(notificationRepository).deleteByReviewIdIn(List.of("own1"));
         verify(activityRepository).deleteByReviewIdIn(List.of("own1"));
         verify(reviewNeo4jRepository).deleteAllWithRelationshipsByIdIn(List.of("own1"));
         verify(reviewRepository).deleteAllById(List.of("own1"));
         // e cio' che porta il nome dell'utente, come autore o destinatario
-        verify(replyRepository).deleteByUsername("mario");
+        // le sue risposte altrui restano come segnaposto anonimo, cosi' chi ha risposto sotto
+        // mantiene il contesto; i like dati alle risposte vengono tolti
+        verify(replyService).removeGivenReplyLikes("mario");
+        verify(replyService).anonymizeUserReplies("mario");
         verify(notificationRepository).deleteByRecipient("mario");
         verify(notificationRepository).deleteByActor("mario");
         verify(activityRepository).deleteByUsername("mario");
@@ -205,6 +208,22 @@ class AccountServiceTest {
         ResponseEntity<String> response = accountService.deleteAccount("mario", "Password1!");
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+        verify(loginRepository, never()).deleteById(anyString());
+    }
+
+    @Test
+    void deleteAccount_replyCleanupFails_keepsTheUserDocumentSoTheUserCanRetry() {
+        stubValidCredentials("mario");
+        when(userNeo4jRepository.consumeAllLikedReviewIds("mario")).thenReturn(List.of());
+        when(reviewRepository.findByUsername("mario")).thenReturn(List.of());
+        doThrow(new IllegalStateException("mongo down"))
+                .when(replyService)
+                .anonymizeUserReplies("mario");
+
+        ResponseEntity<String> response = accountService.deleteAccount("mario", "Password1!");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
+        verify(userNeo4jRepository, never()).deleteUserWithRelationships(anyString());
         verify(loginRepository, never()).deleteById(anyString());
     }
 

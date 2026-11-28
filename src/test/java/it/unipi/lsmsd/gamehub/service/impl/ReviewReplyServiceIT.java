@@ -251,4 +251,33 @@ class ReviewReplyServiceIT extends IntegrationTestSupport {
 
         assertThat(mongoTemplate.findById(top.getId(), ReviewReply.class).getLikeCount()).isZero();
     }
+
+    @Test
+    void removeRepliesOfReviews_deletesRowsNodesAndLikeEdgesOfEveryLevel() throws Exception {
+        graphUser("Mario");
+        graphUser("Lunark");
+        ReviewReply top = reply("Lunark", null);
+        ReviewReply child = reply("Mario", top.getId());
+        assertThat(replyService.likeReply(top.getId(), "Mario").getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+        assertThat(replyService.likeReply(child.getId(), "Lunark").getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+        assertThat(replyNodes()).isEqualTo(2);
+
+        replyService.removeRepliesOfReviews(List.of(reviewId));
+
+        assertThat(mongoTemplate.findAll(ReviewReply.class)).isEmpty();
+        assertThat(replyNodes()).isZero();
+        // gli utenti ci sono ancora, senza piu' relazioni
+        assertThat(neo4jCount("MATCH (u:UserNeo4j) RETURN count(u)")).isEqualTo(2);
+        assertThat(neo4jCount("MATCH (:UserNeo4j)-[l:LIKE]->() RETURN count(l)")).isZero();
+    }
+
+    private long replyNodes() {
+        return neo4jCount("MATCH (r:ReplyNeo4j) RETURN count(r)");
+    }
+
+    private long neo4jCount(String cypher) {
+        return neo4jClient.query(cypher).fetchAs(Long.class).one().orElse(0L);
+    }
 }
