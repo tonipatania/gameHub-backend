@@ -1,11 +1,14 @@
 # GameHub — Backend
 
-Spring Boot backend for **GameHub**, a social network for video games. Started as a project for
-the "Large-Scale and Multi-Structured Databases" course at the University of Pisa (the course's
-repo, now archived, is [`LSMSD-Project`](https://github.com/tonipatania/LSMSD-Project)) and
-developed solo since — a study in polyglot persistence: **MongoDB** stores the core entities
-(users, games, reviews), while **Neo4j** models the social graph (follows, wishlist, likes,
-friend/game suggestions).
+Spring Boot backend for **GameHub**, a social network for video games.
+
+The idea originated from a university project for the "Large-Scale and Multi-Structured
+Databases" course at the University of Pisa (the course's repo, now archived, is
+[`LSMSD-Project`](https://github.com/tonipatania/LSMSD-Project)), whose goal was to build a
+**multi-database application**, making proper use of each database for what it does best. It has
+been developed solo since, as a study in polyglot persistence: **MongoDB** stores the core
+entities (users, games, reviews), while **Neo4j** models the social graph (follows, wishlist,
+likes, friend/game suggestions).
 
 Frontend companion project: [`gameHub-FE`](https://github.com/tonipatania/gameHub-FE) (Angular).
 
@@ -48,6 +51,16 @@ a link can be issued.
 
 The API is served on `http://localhost:8080`. A Postman collection is available under
 [`postman/`](postman) for manual testing.
+
+## Production hosting and keep-alive
+
+In production the backend runs on Render's free tier, which puts a service to sleep after ~15
+minutes without traffic. An **UptimeRobot** HTTP(s) monitor calls `GET /actuator/health` every
+5 minutes to keep it awake; since the health check also queries Mongo, Neo4j and Redis, it keeps
+the managed databases from pausing for inactivity too. A daily GitHub Actions workflow
+([`keepalive.yml`](.github/workflows/keepalive.yml)) and a warm-up ping from the frontend act as
+fallbacks. Note that UptimeRobot cannot hide the ~3 minutes of downtime during a deploy. Details
+in [`DEPLOY.md`](../DEPLOY.md#5-evitare-il-cold-start-di-render).
 
 ## Database structure
 
