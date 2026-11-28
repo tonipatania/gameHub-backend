@@ -46,6 +46,36 @@ public class ReviewReply {
     @Field("replyToUsername")
     private String replyToUsername;
 
+    // cancellata dall'autore: la riga resta (con testo segnaposto) cosi' le risposte sotto di lei
+    // mantengono il contesto. Una risposta cancellata e' congelata: niente modifiche, risposte o
+    // like
+    @Field("deleted")
+    private boolean deleted;
+
+    // ultima modifica del testo; null se non e' mai stata modificata (serve al badge "(edited)")
+    @Field("editedAt")
+    private Instant editedAt;
+
+    public ReviewReply(
+            String id,
+            String reviewId,
+            String username,
+            String comment,
+            Instant createdAt,
+            String parentReplyId,
+            String replyToUsername) {
+        this(
+                id,
+                reviewId,
+                username,
+                comment,
+                createdAt,
+                parentReplyId,
+                replyToUsername,
+                false,
+                null);
+    }
+
     public ReviewReply(
             String id, String reviewId, String username, String comment, Instant createdAt) {
         this(id, reviewId, username, comment, createdAt, null, null);

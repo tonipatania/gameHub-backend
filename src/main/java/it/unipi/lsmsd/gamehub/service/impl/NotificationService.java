@@ -137,6 +137,18 @@ public class NotificationService implements INotificationService {
     }
 
     @Override
+    public void updateReplyExcerpt(String replyId, String text) {
+        try {
+            mongoTemplate.updateMulti(
+                    Query.query(Criteria.where("replyId").is(replyId)),
+                    new Update().set("excerpt", excerpt(text)),
+                    Notification.class);
+        } catch (Exception e) {
+            log.error("Errore in updateReplyExcerpt", e);
+        }
+    }
+
+    @Override
     public void removeForReview(String reviewId) {
         try {
             notificationRepository.deleteByReviewId(reviewId);

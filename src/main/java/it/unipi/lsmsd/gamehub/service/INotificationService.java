@@ -22,6 +22,9 @@ public interface INotificationService {
 
     void removeReply(String replyId);
 
+    // dopo la modifica di una risposta: l'anteprima nelle notifiche gia' inviate non resta vecchia
+    void updateReplyExcerpt(String replyId, String text);
+
     void removeForReview(String reviewId);
 
     Page<NotificationDTO> getNotifications(String recipient, Pageable pageable);

@@ -1,5 +1,6 @@
 package it.unipi.lsmsd.gamehub.controller;
 
+import it.unipi.lsmsd.gamehub.DTO.EditReplyRequestDTO;
 import it.unipi.lsmsd.gamehub.DTO.ReplyRequestDTO;
 import it.unipi.lsmsd.gamehub.DTO.ReviewDTO;
 import it.unipi.lsmsd.gamehub.model.Review;
@@ -134,6 +135,16 @@ public class ReviewController {
         return ResponseEntity.ok(replyService.countReplies(ids));
     }
 
+    // modifica del testo di una propria risposta, entro 15 minuti e mai se cancellata
+    @PutMapping("/reply/{replyId}")
+    public ResponseEntity<Object> editReply(
+            @AuthenticationPrincipal String username,
+            @PathVariable String replyId,
+            @RequestBody EditReplyRequestDTO request) {
+        return replyService.editReply(replyId, username, request.getComment());
+    }
+
+    // cancellazione logica: la risposta resta come "[deleted]" per non spezzare il thread
     @DeleteMapping("/reply/{replyId}")
     public ResponseEntity<String> deleteReply(
             @AuthenticationPrincipal String username, @PathVariable String replyId) {

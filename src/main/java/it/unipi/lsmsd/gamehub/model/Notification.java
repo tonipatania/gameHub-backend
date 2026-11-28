@@ -12,8 +12,9 @@ import org.springframework.data.mongodb.core.mapping.Field;
 // "qualcuno ha fatto qualcosa che ti riguarda": nuovo follower, like a una tua recensione, risposta
 // a una tua recensione. A differenza di Activity (il feed pubblico degli amici) qui c'e' un solo
 // destinatario e uno stato letto/non letto. Le anteprime del testo sono una copia presa alla
-// creazione: le recensioni e le risposte non sono modificabili, quindi non possono andare fuori
-// sincrono, e la lista non deve fare join con altre collezioni.
+// creazione, cosi' la lista non deve fare join con altre collezioni. Le recensioni non sono
+// modificabili; le risposte si' (entro 15 minuti): NotificationService.updateReplyExcerpt
+// riallinea l'anteprima, e una risposta cancellata perde le sue notifiche.
 @AllArgsConstructor
 @NoArgsConstructor
 @Getter

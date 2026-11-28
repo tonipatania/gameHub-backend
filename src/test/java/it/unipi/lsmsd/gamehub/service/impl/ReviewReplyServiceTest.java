@@ -14,11 +14,13 @@ import it.unipi.lsmsd.gamehub.model.ReviewReply;
 import it.unipi.lsmsd.gamehub.repository.ReviewReplyRepository;
 import it.unipi.lsmsd.gamehub.repository.ReviewRepository;
 import it.unipi.lsmsd.gamehub.service.INotificationService;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -272,17 +274,35 @@ class ReviewReplyServiceTest {
     }
 
     @Test
-    void deleteReply_byItsAuthor_deletesIt() {
-        when(replyRepository.findById("p1"))
-                .thenReturn(
-                        Optional.of(new ReviewReply("p1", "r1", "Lunark", "Ciao", Instant.now())));
+    void deleteReply_byItsAuthor_softDeletesItAndKeepsTheRow() {
+        ReviewReply reply = new ReviewReply("p1", "r1", "Lunark", "Ciao", Instant.now());
+        when(replyRepository.findById("p1")).thenReturn(Optional.of(reply));
 
         ResponseEntity<String> response = replyService.deleteReply("p1", "Lunark");
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-        verify(replyRepository).deleteById("p1");
+        ArgumentCaptor<ReviewReply> saved = ArgumentCaptor.forClass(ReviewReply.class);
+        verify(replyRepository).save(saved.capture());
+        assertThat(saved.getValue().getId()).isEqualTo("p1");
+        assertThat(saved.getValue().isDeleted()).isTrue();
+        // il testo originale non resta nel documento
+        assertThat(saved.getValue().getComment()).isEqualTo(ReviewReplyService.DELETED_TEXT);
+        // le risposte sotto di lei restano: la riga non si cancella mai
+        verify(replyRepository, never()).deleteById(anyString());
         // senza la risposta non c'e' piu' nulla di cui avvisare
         verify(notificationService).removeReply("p1");
+    }
+
+    @Test
+    void deleteReply_alreadyDeleted_returnsConflictAndChangesNothing() {
+        ReviewReply reply = new ReviewReply("p1", "r1", "Lunark", "[deleted]", Instant.now());
+        reply.setDeleted(true);
+        when(replyRepository.findById("p1")).thenReturn(Optional.of(reply));
+
+        ResponseEntity<String> response = replyService.deleteReply("p1", "Lunark");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        verify(replyRepository, never()).save(any(ReviewReply.class));
     }
 
     @Test
@@ -294,7 +314,105 @@ class ReviewReplyServiceTest {
         ResponseEntity<String> response = replyService.deleteReply("p1", "Kaistlin");
 
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        verify(replyRepository, never()).save(any(ReviewReply.class));
         verify(replyRepository, never()).deleteById(anyString());
+    }
+
+    @Test
+    void createReply_toADeletedReply_returnsConflictAndNothingIsSaved() {
+        when(reviewRepository.findById("r1")).thenReturn(Optional.of(reviewBy("Kaistlin")));
+        ReviewReply deleted = levelOneReplyBy("Lunark");
+        deleted.setDeleted(true);
+        when(replyRepository.findById("p1")).thenReturn(Optional.of(deleted));
+
+        ResponseEntity<Object> response =
+                replyService.createReply("Mario", new ReplyRequestDTO("r1", "Ciao", "p1"));
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        verify(replyRepository, never()).save(any(ReviewReply.class));
+        verify(notificationService, never()).notifyReply(any(), any(), any());
+    }
+
+    private ReviewReply replyCreatedMinutesAgo(long minutes) {
+        return new ReviewReply(
+                "p1", "r1", "Lunark", "Vecchio", Instant.now().minus(Duration.ofMinutes(minutes)));
+    }
+
+    @Test
+    void editReply_byItsAuthorInsideTheWindow_updatesTextAndMarksItEdited() {
+        when(replyRepository.findById("p1")).thenReturn(Optional.of(replyCreatedMinutesAgo(14)));
+        when(replyRepository.save(any(ReviewReply.class))).thenAnswer(i -> i.getArgument(0));
+
+        ResponseEntity<Object> response = replyService.editReply("p1", "Lunark", "  Nuovo  ");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        ReviewReply edited = (ReviewReply) response.getBody();
+        assertThat(edited.getComment()).isEqualTo("Nuovo");
+        assertThat(edited.getEditedAt()).isNotNull();
+        // l'anteprima nella notifica gia' inviata non deve restare con il vecchio testo
+        verify(notificationService).updateReplyExcerpt("p1", "Nuovo");
+    }
+
+    @Test
+    void editReply_afterTheWindow_isForbiddenAndNothingChanges() {
+        when(replyRepository.findById("p1")).thenReturn(Optional.of(replyCreatedMinutesAgo(16)));
+
+        ResponseEntity<Object> response = replyService.editReply("p1", "Lunark", "Nuovo");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        verify(replyRepository, never()).save(any(ReviewReply.class));
+        verify(notificationService, never()).updateReplyExcerpt(anyString(), anyString());
+    }
+
+    @Test
+    void editReply_bySomeoneElse_isForbidden() {
+        when(replyRepository.findById("p1")).thenReturn(Optional.of(replyCreatedMinutesAgo(1)));
+
+        ResponseEntity<Object> response = replyService.editReply("p1", "Kaistlin", "Nuovo");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.FORBIDDEN);
+        verify(replyRepository, never()).save(any(ReviewReply.class));
+    }
+
+    @Test
+    void editReply_deletedReply_returnsConflict() {
+        ReviewReply deleted = replyCreatedMinutesAgo(1);
+        deleted.setDeleted(true);
+        when(replyRepository.findById("p1")).thenReturn(Optional.of(deleted));
+
+        ResponseEntity<Object> response = replyService.editReply("p1", "Lunark", "Nuovo");
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
+        verify(replyRepository, never()).save(any(ReviewReply.class));
+    }
+
+    @Test
+    void editReply_unknownReply_returnsNotFound() {
+        when(replyRepository.findById("p1")).thenReturn(Optional.empty());
+
+        assertThat(replyService.editReply("p1", "Lunark", "Nuovo").getStatusCode())
+                .isEqualTo(HttpStatus.NOT_FOUND);
+    }
+
+    @Test
+    void editReply_invalidText_returnsBadRequestWithoutLoadingTheReply() {
+        String tooLong = "x".repeat(ReviewReplyService.MAX_REPLY_LENGTH + 1);
+
+        assertThat(replyService.editReply("p1", "Lunark", "   ").getStatusCode())
+                .isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(replyService.editReply("p1", "Lunark", null).getStatusCode())
+                .isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(replyService.editReply("p1", "Lunark", tooLong).getStatusCode())
+                .isEqualTo(HttpStatus.BAD_REQUEST);
+        verify(replyRepository, never()).findById(anyString());
+    }
+
+    @Test
+    void editReply_repositoryThrows_returnsInternalServerError() {
+        when(replyRepository.findById("p1")).thenThrow(new RuntimeException("boom"));
+
+        assertThat(replyService.editReply("p1", "Lunark", "Nuovo").getStatusCode())
+                .isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
     }
 
     @Test

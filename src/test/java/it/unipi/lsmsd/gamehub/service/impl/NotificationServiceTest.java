@@ -32,6 +32,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.mongodb.core.MongoTemplate;
 import org.springframework.data.mongodb.core.query.Query;
+import org.springframework.data.mongodb.core.query.Update;
 import org.springframework.data.mongodb.core.query.UpdateDefinition;
 
 @ExtendWith(MockitoExtension.class)
@@ -151,6 +152,24 @@ class NotificationServiceTest {
         notificationService.notifyReply("Lunark", review("Kaistlin", "Bellissimo"), reply);
 
         verify(notificationRepository, never()).save(any(Notification.class));
+    }
+
+    @Test
+    void updateReplyExcerpt_rewritesTheExcerptOfTheNotificationsOfThatReply() {
+        notificationService.updateReplyExcerpt("p1", "  Testo corretto  ");
+
+        ArgumentCaptor<Update> update = ArgumentCaptor.forClass(Update.class);
+        verify(mongoTemplate)
+                .updateMulti(any(Query.class), update.capture(), eq(Notification.class));
+        assertThat(update.getValue().getUpdateObject().toString()).contains("Testo corretto");
+    }
+
+    @Test
+    void updateReplyExcerpt_mongoThrows_neverPropagates() {
+        when(mongoTemplate.updateMulti(any(Query.class), any(Update.class), eq(Notification.class)))
+                .thenThrow(new RuntimeException("boom"));
+
+        notificationService.updateReplyExcerpt("p1", "x");
     }
 
     @Test

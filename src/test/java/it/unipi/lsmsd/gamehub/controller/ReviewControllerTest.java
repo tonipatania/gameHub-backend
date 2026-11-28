@@ -11,6 +11,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -339,6 +340,34 @@ class ReviewControllerTest {
         mockMvc.perform(get("/review/replies/counts").param("ids", "r1", "r2"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.r1").value(3));
+    }
+
+    @Test
+    void editReply_usesTheTokenUsernameAndTheBodyText() throws Exception {
+        ReviewReply edited = new ReviewReply("p1", "r1", "Lunark", "Nuovo", Instant.now());
+        when(replyService.editReply("p1", "Lunark", "Nuovo"))
+                .thenReturn(new ResponseEntity<>(edited, HttpStatus.OK));
+
+        mockMvc.perform(
+                        put("/review/reply/p1")
+                                .with(asUser("Lunark"))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"comment\":\"Nuovo\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.comment").value("Nuovo"));
+    }
+
+    @Test
+    void editReply_windowExpired_propagatesForbidden() throws Exception {
+        when(replyService.editReply(anyString(), anyString(), anyString()))
+                .thenReturn(new ResponseEntity<>("edit window expired", HttpStatus.FORBIDDEN));
+
+        mockMvc.perform(
+                        put("/review/reply/p1")
+                                .with(asUser("Lunark"))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"comment\":\"Nuovo\"}"))
+                .andExpect(status().isForbidden());
     }
 
     @Test

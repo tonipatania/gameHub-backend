@@ -8,7 +8,8 @@ import org.springframework.http.ResponseEntity;
 
 public interface IReviewReplyService {
     // 201 con la risposta creata; 400 testo non valido o replyToId di un'altra recensione,
-    // 403 risposta diretta a una propria recensione, 404 recensione o replyToId inesistenti.
+    // 403 risposta diretta a una propria recensione, 404 recensione o replyToId inesistenti,
+    // 409 replyToId cancellata.
     // Con replyToId si puo' rispondere anche a se stessi (nel proprio thread): il divieto vale
     // solo per la recensione.
     ResponseEntity<Object> createReply(String username, ReplyRequestDTO request);
@@ -27,6 +28,11 @@ public interface IReviewReplyService {
     // dalla mappa
     Map<String, Long> countReplies(List<String> reviewIds);
 
-    // solo l'autore della risposta puo' cancellarla
+    // solo l'autore puo' cancellarla (403). Cancellazione logica: il testo diventa "[deleted]" e le
+    // risposte sotto restano. 404 se non esiste, 409 se e' gia' cancellata
     ResponseEntity<String> deleteReply(String replyId, String username);
+
+    // solo l'autore (403), entro EDIT_WINDOW dalla creazione (403), mai su una cancellata (409).
+    // 200 con la risposta aggiornata; 400 testo non valido, 404 inesistente
+    ResponseEntity<Object> editReply(String replyId, String username, String comment);
 }

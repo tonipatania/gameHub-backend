@@ -8,6 +8,7 @@ import it.unipi.lsmsd.gamehub.model.Review;
 import it.unipi.lsmsd.gamehub.model.ReviewReply;
 import it.unipi.lsmsd.gamehub.service.IReviewReplyService;
 import it.unipi.lsmsd.gamehub.support.IntegrationTestSupport;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
@@ -108,5 +109,65 @@ class ReviewReplyServiceIT extends IntegrationTestSupport {
         // notifiche: Kaistlin (risposta diretta di Lunark) e Lunark (risposta di Kaistlin);
         // la risposta di Lunark a se stesso non notifica nessuno
         assertThat(recipients()).containsExactlyInAnyOrder("Kaistlin", "Lunark");
+    }
+
+    @Test
+    void softDelete_keepsTheThreadAndFreezesTheDeletedReply() throws Exception {
+        ReviewReply top = reply("Lunark", null);
+        ReviewReply child = reply("Mario", top.getId());
+
+        assertThat(replyService.deleteReply(top.getId(), "Lunark").getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+
+        // la riga c'e' ancora, come segnaposto, e il figlio resta sotto di lei
+        List<ReviewReply> topLevel = replyService.getReplies(reviewId);
+        assertThat(topLevel).hasSize(1);
+        assertThat(topLevel.get(0).isDeleted()).isTrue();
+        assertThat(topLevel.get(0).getComment()).isEqualTo("[deleted]");
+        assertThat(replyService.getChildReplies(top.getId()))
+                .extracting(ReviewReply::getId)
+                .containsExactly(child.getId());
+        assertThat(replyService.countChildReplies(List.of(top.getId())))
+                .isEqualTo(Map.of(top.getId(), 1L));
+        // la notifica che la riguardava sparisce, quella del figlio (a Lunark) no
+        assertThat(mongoTemplate.findAll(Notification.class))
+                .extracting(Notification::getReplyId)
+                .doesNotContain(top.getId());
+
+        // congelata: niente risposte, modifiche o seconda cancellazione
+        assertThat(
+                        replyService
+                                .createReply(
+                                        "Luigi", new ReplyRequestDTO(reviewId, "ciao", top.getId()))
+                                .getStatusCode())
+                .isEqualTo(HttpStatus.CONFLICT);
+        assertThat(replyService.editReply(top.getId(), "Lunark", "nuovo").getStatusCode())
+                .isEqualTo(HttpStatus.CONFLICT);
+        assertThat(replyService.deleteReply(top.getId(), "Lunark").getStatusCode())
+                .isEqualTo(HttpStatus.CONFLICT);
+    }
+
+    @Test
+    void edit_insideTheWindow_updatesTextAndNotificationExcerpt_butNotAfterIt() throws Exception {
+        ReviewReply top = reply("Lunark", null);
+
+        ResponseEntity<Object> edited = replyService.editReply(top.getId(), "Lunark", "Corretto");
+        assertThat(edited.getStatusCode()).isEqualTo(HttpStatus.OK);
+        ReviewReply stored = mongoTemplate.findById(top.getId(), ReviewReply.class);
+        assertThat(stored.getComment()).isEqualTo("Corretto");
+        assertThat(stored.getEditedAt()).isNotNull();
+        assertThat(mongoTemplate.findAll(Notification.class))
+                .extracting(Notification::getExcerpt)
+                .containsExactly("Corretto");
+
+        // una risposta piu' vecchia di 15 minuti non si modifica piu'
+        stored.setCreatedAt(stored.getCreatedAt().minus(Duration.ofMinutes(16)));
+        mongoTemplate.save(stored);
+        assertThat(replyService.editReply(top.getId(), "Lunark", "Troppo tardi").getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
+        assertThat(mongoTemplate.findById(top.getId(), ReviewReply.class).getComment())
+                .isEqualTo("Corretto");
+        assertThat(replyService.editReply(top.getId(), "Kaistlin", "Mio").getStatusCode())
+                .isEqualTo(HttpStatus.FORBIDDEN);
     }
 }
