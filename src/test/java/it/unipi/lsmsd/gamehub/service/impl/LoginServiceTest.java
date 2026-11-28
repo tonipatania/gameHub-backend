@@ -50,6 +50,7 @@ class LoginServiceTest {
     void setUp() {
         // il valore arriva da @Value, che @InjectMocks non risolve
         ReflectionTestUtils.setField(loginService, "passwordResetExpirationMs", 3_600_000L);
+        ReflectionTestUtils.setField(loginService, "verificationEnabled", true);
     }
 
     private static String sha256Hex(String value) throws Exception {
@@ -285,6 +286,26 @@ class LoginServiceTest {
     }
 
     @Test
+    void registrate_verificationDisabled_createsAlreadyConfirmedUser() {
+        ReflectionTestUtils.setField(loginService, "verificationEnabled", false);
+        when(loginRepository.existsByUsername("mariorossi")).thenReturn(false);
+        when(loginRepository.existsByEmail("mario@test.it")).thenReturn(false);
+        when(passwordEncoder.encode("pwd123")).thenReturn("$2a$10$encoded");
+        when(loginRepository.save(any(User.class)))
+                .thenAnswer(
+                        invocation -> {
+                            User u = invocation.getArgument(0);
+                            u.setId("newId");
+                            return u;
+                        });
+
+        ResponseEntity<String> response = loginService.registrate(registrationDTO());
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        verify(loginRepository).save(argThat(u -> Boolean.TRUE.equals(u.getEnabled())));
+    }
+
+    @Test
     void registrate_concurrentDuplicateEmail_returnsConflictWithEmailMessage() {
         when(loginRepository.existsByUsername("mariorossi")).thenReturn(false);
         when(loginRepository.existsByEmail("mario@test.it")).thenReturn(false);
@@ -389,6 +410,15 @@ class LoginServiceTest {
         verify(loginRepository).save(user);
         verify(emailService)
                 .sendVerificationEmail("lunark@test.it", "Lunark", user.getVerificationToken());
+    }
+
+    @Test
+    void sendVerificationEmail_verificationDisabled_doesNothing() {
+        ReflectionTestUtils.setField(loginService, "verificationEnabled", false);
+
+        loginService.sendVerificationEmail("u1");
+
+        verifyNoInteractions(loginRepository, emailService);
     }
 
     @Test

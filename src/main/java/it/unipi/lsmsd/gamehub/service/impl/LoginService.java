@@ -37,6 +37,12 @@ public class LoginService implements ILoginService {
 
     @Autowired private IEmailService emailService;
 
+    // Quando e' false (default) la registrazione crea l'account gia' confermato e non invia
+    // alcuna email: confirmEmail/EMAIL_NOT_CONFIRMED restano nel codice ma non vengono mai
+    // raggiunti per i nuovi utenti. Si riattiva con GAMEHUB_EMAIL_VERIFICATION_ENABLED=true.
+    @Value("${gamehub.email-verification.enabled:false}")
+    private boolean verificationEnabled;
+
     @Value("${gamehub.email-verification.expiration-ms}")
     private long verificationExpirationMs;
 
@@ -178,9 +184,10 @@ public class LoginService implements ILoginService {
             newUser.setUsername(username);
             newUser.setPassword(passwordEncoder.encode(password));
             newUser.setEmail(email);
-            // resta non confermato finche' non clicca il link ricevuto via email
-            // (sendVerificationEmail, chiamato dal controller dopo la creazione in Neo4j)
-            newUser.setEnabled(false);
+            // con la verifica attiva resta non confermato finche' non clicca il link ricevuto
+            // via email (sendVerificationEmail, chiamato dal controller dopo la creazione in
+            // Neo4j); altrimenti nasce gia' confermato
+            newUser.setEnabled(!verificationEnabled);
 
             // Save the new user to the database
             loginRepository.save(newUser);
@@ -241,6 +248,10 @@ public class LoginService implements ILoginService {
 
     @Override
     public void sendVerificationEmail(String userId) {
+        if (!verificationEnabled) {
+            log.debug("Verifica email disattivata: nessuna email di conferma per {}", userId);
+            return;
+        }
         Optional<User> optionalUser = loginRepository.findById(userId);
         if (optionalUser.isEmpty()) {
             log.warn("Impossibile inviare l'email di conferma: utente {} non trovato", userId);

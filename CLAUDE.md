@@ -168,6 +168,8 @@ DTOs (`DTO/`) are used both for request bodies (`LoginDTO`, `RegistrationDTO`) a
 
 Stateless JWT auth via `JwtAuthenticationFilter` (reads `Authorization: Bearer <token>`, populates `SecurityContextHolder`) + `JwtService` (issue/parse). `SecurityConfig` disables CSRF and sessions, permits `/login`, `/signup`, `/confirm-email`, `/forgot-password`, `/reset-password`, `/actuator/health`, and CORS preflight (`OPTIONS`) without auth, requires `ROLE_ADMIN` for `/user/loadgames`, and requires authentication for everything else. Passwords are hashed with `BCryptPasswordEncoder`.
 
+**Email confirmation on signup is currently DISABLED** (`gamehub.email-verification.enabled`, env `GAMEHUB_EMAIL_VERIFICATION_ENABLED`, default `false`, decided 2026-11-28). With the flag off, `LoginService.registrate` creates users with `enabled=true` and `sendVerificationEmail` is a no-op, so signup needs only form validation and no Brevo key. The confirm-email / forgot-password code and the frontend `/confirm-email` page are untouched; set the env var to `true` to bring the flow back (needs valid `GAMEHUB_BREVO_API_KEY`/`GAMEHUB_MAIL_FROM`, and the Brevo authorised-IP list must include the server's IP). Remember to also restore the FE `auth.signup.successMessage` copy ("check your email").
+
 ## Data model notes
 
 - `Game.genres` and `Game.categories` are stored as a single **comma-separated string**, not an array — filtering by genre requires a regex matching a whole comma-delimited token (see `GameRepositoryImpl.searchGames`), not a plain substring match.
